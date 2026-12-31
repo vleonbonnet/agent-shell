@@ -3589,6 +3589,42 @@ after" nil)))))
                                              (split-string (buffer-string) "\n")))
                         width))))))))
 
+(ert-deftest agent-shell-markdown-table-rows-carry-their-source-line ()
+  ;; Each line of a rendered table names the markdown row it is drawn from,
+  ;; as rows stream in and after another layout.
+  (let* ((agent-shell-markdown-table-max-width-fraction 1.0)
+         (width 80)
+         (rows (lambda ()
+                 (seq-map (lambda (line)
+                            (let ((row (get-text-property 0 'agent-shell-markdown-table-row line)))
+                              ;; The same all along the line.
+                              (should-not (text-property-not-all
+                                           0 (length line)
+                                           'agent-shell-markdown-table-row row line))
+                              row))
+                          (split-string (buffer-string) "\n" t)))))
+    (cl-letf (((symbol-function 'agent-shell-markdown--display-width)
+               (lambda (&optional _window) width)))
+      (with-temp-buffer
+        (insert (propertize "| Name | Detail |\n|---|---|\n| x | one two three |\n"
+                            'read-only t))
+        (let ((inhibit-read-only t))
+          (agent-shell-markdown-replace-markup)
+          (should (equal (funcall rows) '(0 1 2)))
+          (goto-char (point-max))
+          (insert "| y | four |\n")
+          (agent-shell-markdown-replace-markup))
+        (should (equal (funcall rows) '(0 1 2 3)))
+        (setq width 18)
+        (agent-shell-markdown-rerender-table :position (point-min))
+        (should (equal (funcall rows) '(0 1 2 2 2 3)))
+        (should (get-text-property (point-min) 'read-only))
+        ;; That line of the stored markdown is the row's.
+        (should (equal (nth 3 (split-string (get-text-property
+                                             (point-min) 'agent-shell-markdown-table-source)
+                                            "\n"))
+                       "| y | four |"))))))
+
 (ert-deftest agent-shell-markdown-table-hard-breaks-long-words-to-fit ()
   ;; When the window is narrower than a column's longest unbreakable
   ;; word, the table must shrink that column below the word and

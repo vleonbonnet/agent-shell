@@ -4554,6 +4554,8 @@ The rendered chars carry:
     call can combine it with freshly-streamed rows that arrive
     right after, then re-render the whole table with updated
     column widths.
+  - `agent-shell-markdown-table-row N' — the line of SOURCE each
+    row is drawn from, on every line of a wrapped one.
 
 Caller-set text properties at the table's start position (e.g.,
 `read-only', application-specific tags like an `agent-shell' block
@@ -4596,6 +4598,7 @@ rendered region from inheriting either of our two properties."
                                                      agent-shell-markdown-table-source
                                                      agent-shell-markdown-table-width
                                                      agent-shell-markdown-table-font
+                                                     agent-shell-markdown-table-row
                                                      agent-shell-markdown-source)))
       ;; Mirror the per-cell `face' onto `font-lock-face' and mark the
       ;; region fontified, so the rendered table survives font-lock
@@ -5310,17 +5313,19 @@ window\") and an integer as pixels (350 as \"350px\")."
 
 Filters out properties our rendering itself sets (`face',
 `font-lock-face', `agent-shell-markdown-frozen',
-`agent-shell-markdown-table-source', `agent-shell-markdown-source',
-`rear-nonsticky', `keymap', `cursor-sensor-functions') so callers'
-application-level properties such as `read-only' or `agent-shell'
-block ids survive on the rendered output.
+`agent-shell-markdown-table-source', `agent-shell-markdown-table-row',
+`agent-shell-markdown-source', `rear-nonsticky', `keymap',
+`cursor-sensor-functions') so callers' application-level properties
+such as `read-only' or `agent-shell' block ids survive on the rendered
+output.
 
-The three that are ours but not obviously so must not be carried,
-since the first char's value would be spread uniformly across the
-re-rendered region: `font-lock-face' (e.g. a table border) greys out
-the per-cell styling, while `keymap' and `cursor-sensor-functions' (a
-link's own, say) take RET and the hint away from a link rendered
-inside a cell.  Each is re-established after the insert anyway."
+Those that differ within a table must not be carried, since the first
+char's value would be spread uniformly across the re-rendered region:
+`agent-shell-markdown-table-row' would number every row 0,
+`font-lock-face' (e.g. a table border) greys out the per-cell styling,
+while `keymap' and `cursor-sensor-functions' (a link's own, say) take
+RET and the hint away from a link rendered inside a cell.  Each is
+re-established after the insert anyway."
   (let ((props (text-properties-at pos))
         (carried nil))
     (while props
@@ -5330,6 +5335,7 @@ inside a cell.  Each is re-established after the insert anyway."
                             font-lock-face
                             agent-shell-markdown-frozen
                             agent-shell-markdown-table-source
+                            agent-shell-markdown-table-row
                             agent-shell-markdown-source
                             rear-nonsticky
                             keymap
@@ -5481,6 +5487,9 @@ CJK) so right borders align across rows.  Without it,
 measurement falls back to `string-width' — fine for ASCII but
 prone to a few-pixel drift on emoji-heavy tables.
 
+Each row carries its line in SOURCE on `agent-shell-markdown-table-row',
+0 for the header and 1 for the separator under it.
+
 A `line-prefix' on SOURCE, such as the indentation of a response's
 body, takes its columns from the window's."
   (agent-shell-with-work-buffer
@@ -5538,13 +5547,15 @@ body, takes its columns from the window's."
                           ((not is-separator) 'agent-shell-markdown-table))))
           (unless (or is-header is-separator)
             (setq data-row-num (1+ data-row-num)))
-          (push (if is-separator
-                    (agent-shell-markdown--render-table-separator-row col-widths)
-                  (agent-shell-markdown--render-table-data-row
-                   :processed-cells processed-cells
-                   :col-widths col-widths
-                   :row-face row-face
-                   :window window))
+          (push (propertize
+                 (if is-separator
+                     (agent-shell-markdown--render-table-separator-row col-widths)
+                   (agent-shell-markdown--render-table-data-row
+                    :processed-cells processed-cells
+                    :col-widths col-widths
+                    :row-face row-face
+                    :window window))
+                 'agent-shell-markdown-table-row row-num)
                 rendered-rows)))
       (string-join (nreverse rendered-rows) "\n"))))
 
