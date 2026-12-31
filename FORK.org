@@ -1,0 +1,186 @@
+#+title: Changes of this fork
+
+This fork of [[https://github.com/xenodium/agent-shell][xenodium/agent-shell]] adds the changes below, one commit each, on top of upstream's history. Every new behavior has an option or a command, and the defaults keep upstream's behavior. The bug fixes and the faster code have no option.
+
+* Installation
+
+The fork needs [[https://github.com/vleonbonnet/acp.el][vleonbonnet/acp.el]], a fork of =acp.el= that tells when an agent's process ends. A shell does not start with upstream's =acp.el=, and the error names the fork. =shell-maker= is upstream's.
+
+With Elpaca:
+
+#+begin_src elisp
+(use-package acp
+  :ensure (:host github :repo "vleonbonnet/acp.el"))
+(use-package agent-shell
+  :ensure (:host github :repo "vleonbonnet/agent-shell"))
+#+end_src
+
+* Options
+
+These settings turn on every optional behavior that suits all systems:
+
+#+begin_src elisp
+(setq agent-shell-transcript-write-delay 1
+      agent-shell-heartbeat-beats-per-second 2
+      agent-shell-viewport-compose-in-org-syntax t
+      agent-shell-markdown-source-block-padding nil
+      agent-shell-markdown-table-short-column 16
+      agent-shell-markdown-table-fill-width t
+      agent-shell-anthropic-link-network-projects t)
+(agent-shell-reopen-mode)
+#+end_src
+
+Read [[*Permission requests answered by Claude Code's rules][Permission requests answered by Claude Code's rules]] before you turn that one on. ~agent-shell-hold-function~ and ~agent-shell-reopen-hold-function~ need a function of yours.
+
+* Connection to the agent
+
+** A shell whose agent exited resumes its conversation
+
+An agent can exit while its shell stays open. The shell then keeps its conversation, its input and its queued prompts, and ~agent-shell-status~ returns =disconnected=. The next prompt starts a new agent, resumes the same conversation in it, and is then sent. The model, the mode and the options in use are set again, because the new agent starts with its defaults.
+
+- A prompt that was in flight when the agent exited is never sent again. The agent may have acted on it.
+- Queued prompts wait until a prompt is submitted, because sending one would start the agent again.
+- When the conversation cannot be resumed, the shell stays disconnected. It never picks another conversation or starts a new one. Submitting again retries.
+- An agent that can only load a conversation replays it. The shell already shows it, so the replay is dropped.
+- When the new agent cannot start, the shell keeps its prompt. Upstream makes a shell that never started read-only.
+
+An error in the code that handles a response no longer leaves the shell busy or starting forever. It ends the turn or the start that waited for the response, and the shell shows the error.
+
+The shell's state has four keys for this, declared in ~agent-shell--make-state~: =:connection-error=, =:connection-since=, =:connection-retrying= and =:connection-config=. The code is in =agent-shell-connection.el=.
+
+** Shells wait while their agent's program is updated
+
+A package manager can remove a program first and write the new one at the end. npm does so. A shell that starts its agent in between fails with exit code 127.
+
+~agent-shell-hold-function~ is called with the command of the agent before it starts. When it returns a string, the shell says that it waits for that, and does not start the agent. Call ~agent-shell-release-held-shells~ when the update is over. After ~agent-shell-hold-timeout~ seconds, 300 by default, the shell starts its agent anyway and says so.
+
+A held shell does not fail because its program is missing, since the update may be about to install it.
+
+** A shell that lost shell-maker's variables
+
+Unloading =shell-maker=, which package managers do to load a new version, clears its variables in every buffer. A shell then refused every prompt. Its own copy of the configuration survives, so the commands that need the variables restore them from it first.
+
+The flag that marks a shell as busy is restored only while a request is in flight. Left over from before, it would queue every prompt behind a turn that never ends.
+
+* Shells in the desktop
+
+~agent-shell-reopen-mode~ makes =desktop-save-mode= save shells and restore them. The desktop file keeps each shell's agent, directory and session. The agent replays the conversation, as much of it as ~agent-shell-session-restore-verbosity~ says. Shells are restored without being selected, under the names they had.
+
+- A session that a live shell already runs is not started again, whatever that shell's name. Two agents would append to one conversation.
+- A shell that cannot be restored leaves a placeholder in its windows, for example when its directory is gone. The next save keeps the shell's entry. The key =g= in the placeholder tries again.
+- A session that the agent cannot resume leaves the shell failed, with its session. ~agent-shell-reopen-retry~ tries again.
+- A shell without a session is not saved. Restoring it would start a new conversation in its directory.
+- =desktop.el= turns on the saved minor modes in whatever its handler returns. ~agent-shell-chat-mode~ refuses other buffers than shells, and that error ended the whole restore. The mode is now left off in placeholders.
+
+~agent-shell-reopen-hold-function~ can hold a restored shell back, for example until a password was read. The shell is a placeholder meanwhile, with the text that the function returned. The key =g= starts it at once.
+
+The mode does the same as ~agent-shell-remember-sessions~ with the windows and frames of the desktop. Use only one of the two. The package [[https://github.com/timfel/agent-shell-desktop.el][agent-shell-desktop]] has the same purpose, and its names differ from those of this file, =agent-shell-reopen.el=.
+
+* Permission requests answered by Claude Code's rules
+
+Claude Code asks for a tool call that an =ask= rule covers, and also for one that no rule covers. This responder tells the two apart:
+
+#+begin_src elisp
+(setq agent-shell-permission-responder-function
+      #'agent-shell-claude-rules-respond)
+#+end_src
+
+WARNING: a tool call that no =ask= or =deny= rule covers is allowed. Without such rules in your settings, everything is allowed except plans and changes of mode.
+
+** How a request is answered
+
+| The tool call                                          | The answer |
+|--------------------------------------------------------+------------|
+| matches a =deny= rule                                  | rejected   |
+| matches an =ask= rule                                  | asked      |
+| shows a plan, or changes the mode                      | asked      |
+| cannot be compared with a =deny= or =ask= rule         | asked      |
+| any, while a settings file exists and cannot be read   | asked      |
+| any other                                              | allowed    |
+
+- The rules come from the settings of the user, of the organization and of the project.
+- A command is compared as a whole, and so is each command inside it: after =&&=, in a pipe, in =$(…)=, in the script of =bash -c=, and behind =env=, =timeout= and similar programs.
+- A file is compared by its path and by the path its symbolic links lead to.
+- The rules name Claude's tools. For another agent, the kind of the tool call stands for the tool, so =Bash= rules cover its commands. No rule covers the MCP tools of another agent.
+- Rules for files do not look inside commands. =Read(.env)= does not cover =cat .env=.
+
+The code is in =agent-shell-claude-rules.el=. A request's tool call has a new key =:tool-name= with the name of Claude's tool.
+
+* Permission requests while you answer another one
+
+A new request moved point to its buttons. With point on a button of an earlier request, the key press meant for the first one answered the second. Point now stays when it is on a button.
+
+* Speed
+
+** Diffs of edits found in Lisp
+
+The tool call of an edit shows its changed lines and their counts. Each edit ran =diff= three times, 0.16 s each on Windows. Restoring a session replays all its edits at once: 13 sessions made 645 runs, 80 % of a freeze of 112 s.
+
+=agent-shell-line-diff.el= finds the diff in Lisp and prints it as =diff= does, so the code that counts and colors it is the same. A 20-line edit takes 0.2 ms. It matches the identical ends first, then the middle by Myers' algorithm, and moves runs of changes as GNU diff does. For 578 real edits it printed the text that GNU diff prints. Where several equal lines could be kept, GNU diff sometimes keeps another one. The counts are always the same.
+
+Two cases still run ~diff-command~:
+
+- An edit that both adds and removes, and changes more than ~agent-shell-line-diff-max-changes~ lines, 500 by default. The time in Lisp grows with the square of that number: 0.06 s at 500 lines, 0.22 s at 1000.
+- A text with a NUL character, which =diff= calls binary.
+
+This also fixes the counts of an edit that removes a line such as =-- comment= or adds one such as =++i;=. They looked like the header of the diff, and were not counted.
+
+** No search for a block that was never inserted
+
+A shell looked for each block in the whole buffer before inserting it, from the end back. A session that is restored inserts thousands of blocks in a row. A shell now keeps the identifiers of its blocks, and does not search for others.
+
+Restoring the same 13 sessions froze Emacs for 149 s in all, 40 s at the longest. With this and the diffs in Lisp, it was 12 to 25 s in all, and 4.4 to 7.7 s at the longest. The text was the same.
+
+Only shells do this. A viewport holds text copied from its shell, so it holds blocks that it never inserted.
+
+** Transcripts written less often
+
+Each streamed notification wrote to the transcript, dozens of times a second. This took 8 % of the processor during a turn. ~agent-shell-transcript-write-delay~ is the number of seconds to gather text for. Text that waits is written before the shell is killed, before Emacs exits, and before a transcript is opened. A crash of Emacs loses what was gathered.
+
+** Pace of the busy indicator
+
+The busy indicator redraws the header and the mode line ten times a second during a turn, which was most of the display's cost. ~agent-shell-heartbeat-beats-per-second~ sets the pace. Two still shows movement.
+
+* Transcripts of projects that cannot hold one
+
+A shell writes its transcript in the project, in =.agent-shell/=. When it cannot, it had no transcript, and killing it asked whether to save one. When the kill came from a process filter, a quit at that question left the shell alive without a session.
+
+The transcript now goes to =agent-shell/transcripts/= below ~shell-maker-root-path~, in a directory named after the project.
+
+* Markdown
+
+- ~agent-shell-markdown-source-block-padding~ set to nil removes the blank lines above and below the code of a block. The one under its label stays.
+- A table fits inside the indentation of its text. Its columns were sized for the whole window, so the indentation made each row of a wide table wrap.
+- ~agent-shell-markdown-table-window~ is a variable for programs that render in a buffer that no window shows. Set it in that buffer to the window that will show the result. Tables are then measured in pixels for that window.
+- An emoji can be drawn wider than two columns, for example over 16 pixels where a column takes 7. A cell is now wrapped by the width of its characters as drawn. Before, such a cell pushed the border of its row out of line. A character drawn as one with a neighbor, such as a flag, counts as before.
+- Each line of a rendered table has the text property ~agent-shell-markdown-table-row~. It is the number of the line in the table's Markdown: 0 for the header, 1 for the separator. A program that copies some rows can use it to give their Markdown.
+- ~agent-shell-markdown-table-short-column~ is a number of columns. A table column at most that wide is not narrowed when the table is too wide for its window, as long as the table fits that way. Otherwise a column of short cells lost a character or two, and each cell broke over two lines.
+- ~agent-shell-markdown-table-fill-width~ gives the columns what rounding took from them, so that each table too wide for its window has the same width.
+
+* Prompts in Org syntax
+
+~agent-shell-viewport-compose-in-org-syntax~ gives the buffer where prompts are composed the faces, the keys and the commands of =org-mode=. The buffer's own keys come first, so =C-c C-c= still sends. The prompt is sent as written.
+
+* Windows
+
+** Pasting text
+
+Each paste first looked for an image, by running =xclip= or PowerShell. That takes up to a second, and some ports of =xclip= answer with text. Emacs can list the formats in the clipboard itself, so a program runs only when the clipboard offers an image: =magick= first, then PowerShell.
+
+** The arrow in the graphical header
+
+The header is an SVG image. On Windows, =librsvg= looks for a character only in the fonts that the image names. The arrow =➤= was drawn as a box when the default font does not hold it. The header now names other fonts that do.
+
+Each text element has to name them. A version of =librsvg= older than 2.61 does not inherit them from the =svg= element. Check with Emacs, not only with =rsvg-convert=: inside Emacs, only the fonts installed in Windows count, not those of MSYS2.
+
+** Past sessions of projects on network drives
+
+Claude Code files the sessions of =Z:\src= under a name made from that path. But it lists the sessions of the network path behind the drive, such as =\\server\share\src=, and finds none. ~agent-shell-anthropic-link-network-projects~ creates the second name as an NTFS junction to the first one, before the list is requested.
+
+* Tests
+
+#+begin_src sh
+make test EMACS=emacs DEPS="../acp ../shell-maker ../compat"
+#+end_src
+
+=../acp= must be the fork named above. =tests/agent-shell-fake-agent.el= is an agent that runs in a batch Emacs, for the tests that need a process.
