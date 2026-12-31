@@ -5612,6 +5612,7 @@ For example, shut down ACP client."
   (when (derived-mode-p 'agent-shell-mode)
     (agent-shell--cancel-idle-timer)
     (agent-shell--cancel-stream-render-timer (agent-shell--state))
+    (agent-shell--write-queued-transcript)
     (agent-shell--emit-event :event 'clean-up)
     (agent-shell--shutdown)
     ;; Kill any open diff buffers associated with tool calls.
@@ -6309,6 +6310,7 @@ variable (see makunbound)"))
                 #'agent-shell--prompt-queue-confirm-kill-emacs)
       ;; Run early, before other hooks may kill shell buffers.
       (add-hook 'kill-emacs-hook #'agent-shell--save-sessions-on-exit -50)
+      (add-hook 'kill-emacs-hook #'agent-shell--write-queued-transcripts -50)
       (add-hook 'change-major-mode-hook #'agent-shell--clean-up nil t)
       (add-hook 'window-configuration-change-hook #'agent-shell--resize-header nil t)
       (add-hook 'window-buffer-change-functions
@@ -13377,6 +13379,22 @@ When nil, transcript saving is disabled."
                  (function :tag "Custom function"))
   :group 'agent-shell)
 
+(defcustom agent-shell-transcript-write-delay nil
+  "Seconds to gather transcript text for before writing it, or nil not to.
+
+A streaming agent appends to its shell's transcript dozens of times a
+second.  Gathering a second's worth makes that one write, which matters
+on slow disks, at the price of losing that second if Emacs crashes."
+  :type '(choice (const :tag "Write at once" nil)
+                 (number :tag "Seconds"))
+  :group 'agent-shell)
+
+(defvar-local agent-shell--transcript-queue nil
+  "Text to append to the shell's transcript, most recent first.")
+
+(defvar-local agent-shell--transcript-write-timer nil
+  "Timer writing `agent-shell--transcript-queue', or nil when none is due.")
+
 (defun agent-shell--default-transcript-file-path ()
   "Generate a transcript file path in project root.
 
@@ -13494,6 +13512,7 @@ frontmatter has
 
 returns that file's path for SESSION-ID
 \"4526d669-3d57-4e2c-a739-9dc0b82f1775\"."
+  (agent-shell--write-queued-transcripts)
   (when (file-directory-p directory)
     (with-temp-buffer
       (seq-find (lambda (file)
@@ -13619,13 +13638,49 @@ For example:
 
 
 (cl-defun agent-shell--append-transcript (&key text file-path)
-  "Append TEXT to the transcript at FILE-PATH."
-  (when (and file-path (agent-shell--ensure-transcript-file))
-    (condition-case err
-        (write-region text nil file-path t 'no-message)
-      (error
-       (setq-local agent-shell--transcript-file nil)
-       (message "Transcript disabled: %s" (error-message-string err))))))
+  "Append TEXT to the transcript at FILE-PATH.
+
+Written now, or with what follows it within
+`agent-shell-transcript-write-delay'."
+  (when file-path
+    (push text agent-shell--transcript-queue)
+    (cond ((not agent-shell-transcript-write-delay)
+           (agent-shell--write-queued-transcript))
+          ((not agent-shell--transcript-write-timer)
+           (setq agent-shell--transcript-write-timer
+                 (run-at-time agent-shell-transcript-write-delay nil
+                              #'agent-shell--write-queued-transcript
+                              (current-buffer)))))))
+
+(defun agent-shell--write-queued-transcript (&optional shell-buffer)
+  "Append the text queued in SHELL-BUFFER to its transcript, in one write.
+
+SHELL-BUFFER defaults to the current buffer.  On failure, disable the
+transcript for the shell."
+  (when-let* ((shell-buffer (or shell-buffer (current-buffer)))
+              ((buffer-live-p shell-buffer)))
+    (with-current-buffer shell-buffer
+      (when agent-shell--transcript-write-timer
+        (cancel-timer agent-shell--transcript-write-timer)
+        (setq agent-shell--transcript-write-timer nil))
+      (when-let* ((queue agent-shell--transcript-queue))
+        (setq agent-shell--transcript-queue nil)
+        (when-let* ((file-path (agent-shell--ensure-transcript-file)))
+          (condition-case err
+              (write-region (string-join (reverse queue)) nil file-path t 'no-message)
+            (error
+             (setq-local agent-shell--transcript-file nil)
+             (message "Transcript disabled: %s" (error-message-string err)))))))))
+
+(defun agent-shell--write-queued-transcripts ()
+  "Write the transcript text queued in every shell.
+
+Run before reading a transcript, which may belong to another shell, and
+before Emacs exits."
+  (seq-do (lambda (buffer)
+            (when (buffer-local-value 'agent-shell--transcript-queue buffer)
+              (agent-shell--write-queued-transcript buffer)))
+          (buffer-list)))
 
 (cl-defun agent-shell--separate-transcript-after-agent-message (&key last-entry-type file-path)
   "Append a blank-line separator to the transcript at FILE-PATH.
@@ -13733,6 +13788,7 @@ Includes STATUS, TITLE, KIND, DESCRIPTION, COMMAND, PARAMETERS, and OUTPUT."
   (interactive)
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in an agent-shell buffer"))
+  (agent-shell--write-queued-transcript)
   (unless agent-shell--transcript-file
     (error "No transcript file available for this buffer"))
   (unless (file-exists-p agent-shell--transcript-file)
