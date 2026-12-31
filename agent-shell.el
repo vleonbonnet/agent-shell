@@ -89,6 +89,7 @@
 (require 'agent-shell-google)
 (require 'agent-shell-goose)
 (require 'agent-shell-heartbeat)
+(require 'agent-shell-line-diff)
 (require 'agent-shell-list-edit)
 (require 'agent-shell-active-message)
 (require 'agent-shell-hermes)
@@ -5290,50 +5291,44 @@ where :line is the hunk's starting line in the old file."
 
 DIFF should be a single entry as returned by `agent-shell--make-diff-infos':
   ((:old . old-text) (:new . new-text) (:file . file-path))"
-  (when-let* (diff
-              (old-file (make-temp-file "old"))
-              (new-file (make-temp-file "new")))
-    (unwind-protect
-        (progn
-          (with-temp-file old-file (insert (map-elt diff :old)))
-          (with-temp-file new-file (insert (map-elt diff :new)))
-          (agent-shell-with-work-buffer
-            (call-process diff-command nil t nil "-U3" old-file new-file)
-            ;; Remove file header lines with timestamps
-            (goto-char (point-min))
-            (when (looking-at "^---")
-              (delete-region (point) (progn (forward-line 1) (point))))
-            (when (looking-at "^\\+\\+\\+")
-              (delete-region (point) (progn (forward-line 1) (point))))
-            ;; Apply diff syntax highlighting
-            (goto-char (point-min))
-            (while (not (eobp))
-              (let ((line-start (point))
-                    (line-end (line-end-position)))
-                (cond
-                 ;; Removed lines (start with -)
-                 ((looking-at "^-")
-                  (add-text-properties line-start line-end
-                                       '(font-lock-face diff-removed)))
-                 ;; Added lines (start with +)
-                 ((looking-at "^\\+")
-                  (add-text-properties line-start line-end
-                                       '(font-lock-face diff-added)))
-                 ;; Hunk headers (@@)
-                 ((looking-at "^@@")
-                  (add-text-properties line-start line-end
-                                       '(font-lock-face diff-hunk-header))))
-                (forward-line 1)))
-            ;; Tag the whole diff as already-rendered output so the
-            ;; markdown renderer's avoid-ranges include it — context
-            ;; lines like ` # Foo' or ` > Bar' must display verbatim,
-            ;; not as a header / blockquote.  See PR #597.
-            (add-text-properties (point-min) (point-max)
-                                 '(agent-shell-markdown-frozen t
-                                                               rear-nonsticky (agent-shell-markdown-frozen)))
-            (buffer-string)))
-      (delete-file old-file)
-      (delete-file new-file))))
+  (when diff
+    (agent-shell-with-work-buffer
+      (agent-shell-line-diff-insert :old (map-elt diff :old)
+                                    :new (map-elt diff :new)
+                                    :context 3)
+      ;; Remove file header lines with timestamps
+      (goto-char (point-min))
+      (when (looking-at "^---")
+        (delete-region (point) (progn (forward-line 1) (point))))
+      (when (looking-at "^\\+\\+\\+")
+        (delete-region (point) (progn (forward-line 1) (point))))
+      ;; Apply diff syntax highlighting
+      (goto-char (point-min))
+      (while (not (eobp))
+        (let ((line-start (point))
+              (line-end (line-end-position)))
+          (cond
+           ;; Removed lines (start with -)
+           ((looking-at "^-")
+            (add-text-properties line-start line-end
+                                 '(font-lock-face diff-removed)))
+           ;; Added lines (start with +)
+           ((looking-at "^\\+")
+            (add-text-properties line-start line-end
+                                 '(font-lock-face diff-added)))
+           ;; Hunk headers (@@)
+           ((looking-at "^@@")
+            (add-text-properties line-start line-end
+                                 '(font-lock-face diff-hunk-header))))
+          (forward-line 1)))
+      ;; Tag the whole diff as already-rendered output so the
+      ;; markdown renderer's avoid-ranges include it — context
+      ;; lines like ` # Foo' or ` > Bar' must display verbatim,
+      ;; not as a header / blockquote.  See PR #597.
+      (add-text-properties (point-min) (point-max)
+                           '(agent-shell-markdown-frozen t
+                                                         rear-nonsticky (agent-shell-markdown-frozen)))
+      (buffer-string))))
 
 (defun agent-shell--diff-box (label)
   "Return a boxed LABEL header string like the tool call changes header.
@@ -5382,27 +5377,21 @@ For example, replacing 5 old lines with 23 new lines:
 returns:
 
   ((:added . 23) (:removed . 5))"
-  (when-let* (diff
-              (old-file (make-temp-file "agent-shell-old"))
-              (new-file (make-temp-file "agent-shell-new")))
-    (unwind-protect
-        (progn
-          (with-temp-file old-file (insert (or (map-elt diff :old) "")))
-          (with-temp-file new-file (insert (or (map-elt diff :new) "")))
-          (agent-shell-with-work-buffer
-            (call-process diff-command nil t nil "-U0" old-file new-file)
-            (goto-char (point-min))
-            (let ((added 0) (removed 0))
-              (while (not (eobp))
-                (cond ((looking-at "^\\+\\+\\+"))
-                      ((looking-at "^---"))
-                      ((looking-at "^\\+") (setq added (1+ added)))
-                      ((looking-at "^-") (setq removed (1+ removed))))
-                (forward-line 1))
-              (list (cons :added added)
-                    (cons :removed removed)))))
-      (delete-file old-file)
-      (delete-file new-file))))
+  (when diff
+    (agent-shell-with-work-buffer
+      (agent-shell-line-diff-insert :old (map-elt diff :old)
+                                    :new (map-elt diff :new)
+                                    :context 0)
+      (goto-char (point-min))
+      (let ((added 0) (removed 0))
+        (while (not (eobp))
+          (cond ((looking-at "^\\+\\+\\+"))
+                ((looking-at "^---"))
+                ((looking-at "^\\+") (setq added (1+ added)))
+                ((looking-at "^-") (setq removed (1+ removed))))
+          (forward-line 1))
+        (list (cons :added added)
+              (cons :removed removed))))))
 
 (defun agent-shell--diffs-line-stats (diffs)
   "Return added/removed line counts aggregated across DIFFS, or nil.
