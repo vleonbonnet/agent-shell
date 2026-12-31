@@ -143,6 +143,8 @@
 ;; Declare as special so byte-compilation doesn't turn `let' bindings into
 ;; lexical bindings (which would not affect `auto-insert' behavior).
 (defvar auto-insert)
+;; Loaded only to reopen shells with the desktop.
+(defvar agent-shell-reopen--entry)
 
 
 (defcustom agent-shell-permission-icon "⚠"
@@ -9223,22 +9225,29 @@ Must provide ON-SESSION-INIT (lambda ())."
          :on-session-init on-session-init))
     ;; User requested resuming session with explicit session ID.
     (if-let* ((resume-session-id (map-elt (agent-shell--state) :resume-session-id)))
-        (if (or (map-elt (agent-shell--state) :supports-session-load)
-                (map-elt (agent-shell--state) :supports-session-resume))
-            ;; Agent supports some form of resuming.
-            (progn
-              (agent-shell--emit-event
-               :event 'session-selected
-               :data (list (cons :session-id resume-session-id)))
-              (agent-shell--initiate-session-resume-by-id
-               :session-id resume-session-id
-               :on-session-init on-session-init))
+        (cond
+         ((or (map-elt (agent-shell--state) :supports-session-load)
+              (map-elt (agent-shell--state) :supports-session-resume))
+          ;; Agent supports some form of resuming.
+          (agent-shell--emit-event
+           :event 'session-selected
+           :data (list (cons :session-id resume-session-id)))
+          (agent-shell--initiate-session-resume-by-id
+           :session-id resume-session-id
+           :on-session-init on-session-init))
+         ;; The desktop would replace the session it holds with the new one.
+         ((bound-and-true-p agent-shell-reopen--entry)
+          (agent-shell--fail-shell
+           (agent-shell--resume-failure-message
+            :session-id resume-session-id
+            :reason "Resuming unsupported by agent")))
+         (t
           ;; Resuming not supported. Start a new session.
           (message "Resuming unsupported by agent. Starting new session.")
           (agent-shell--emit-event :event 'session-selected)
           (agent-shell--initiate-new-session
            :shell-buffer shell-buffer
-           :on-session-init on-session-init))
+           :on-session-init on-session-init)))
       ;; Resuming, but must request session list first.
       (if (and (map-elt (agent-shell--state) :supports-session-list)
                (or (map-elt (agent-shell--state) :supports-session-load)
