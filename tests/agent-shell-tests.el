@@ -6180,6 +6180,16 @@ other unknown ones."
         (should session-init-called)
         (should (equal (map-nested-elt agent-shell--state '(:session :id)) "new-session-789"))))))
 
+(ert-deftest agent-shell-heartbeat-beats-per-second-test ()
+  "Test the option sets how often a heartbeat's timer runs."
+  (dolist (beats '(2 10))
+    (let* ((agent-shell-heartbeat-beats-per-second beats)
+           (heartbeat (agent-shell-heartbeat-make :start t :on-heartbeat #'ignore)))
+      (unwind-protect
+          (should (= (timer--repeat-delay (map-elt heartbeat :heartbeat-timer))
+                     (/ 1.0 beats)))
+        (agent-shell-heartbeat-stop :heartbeat heartbeat)))))
+
 (ert-deftest agent-shell--handle-finishes-init-when-restore-render-fails ()
   "Test a failure rendering a `session/load' replay still finishes init.
 

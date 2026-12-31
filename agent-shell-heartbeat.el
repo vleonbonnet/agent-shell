@@ -34,11 +34,22 @@
   (require 'cl-lib))
 (require 'map)
 
-(cl-defun agent-shell-heartbeat-make (&key start (beats-per-second 10) on-heartbeat)
+(defcustom agent-shell-heartbeat-beats-per-second 10
+  "How many times a second a busy shell's indicator moves.
+
+Each beat redraws the header and mode line, for as long as the agent
+works.  Fewer beats leave Emacs more time.
+
+Applies to shells started from then on."
+  :type 'number
+  :group 'agent-shell)
+
+(cl-defun agent-shell-heartbeat-make (&key start (beats-per-second agent-shell-heartbeat-beats-per-second) on-heartbeat)
   "Create a heartbeat timer.
 
 START when non-nil, starts internal timer immediately.
-BEATS-PER-SECOND determines the timer frequency.
+BEATS-PER-SECOND determines the timer frequency, and defaults to
+`agent-shell-heartbeat-beats-per-second'.
 ON-HEARTBEAT is a callback function invoked on each timer tick.
 
 Of the form:
