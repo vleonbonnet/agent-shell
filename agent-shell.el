@@ -74,6 +74,7 @@
 (require 'agent-shell-codebuddy)
 (require 'agent-shell-cline)
 (require 'agent-shell-command-code)
+(require 'agent-shell-claude-rules)
 (require 'agent-shell-completion)
 (require 'agent-shell-config)
 (require 'agent-shell-cursor)
@@ -312,13 +313,15 @@ Return nil to fall back to the interactive permission dialog.
 Called with an alist containing:
 
   :tool-call - the tool call alist with :title, :kind, :status,
-               :permission-request-id, and optionally :diff
+               :permission-request-id, and optionally :diffs and,
+               for Claude, :tool-name (e.g. \"Bash\")
   :options   - enriched actions, each with :kind, :option-id,
                :label, :option, :char
   :respond   - function taking an option-id to respond programmatically
 
 See `agent-shell-permission-allow-always' for a built-in handler
-that auto-approves all requests.
+that auto-approves all requests, and `agent-shell-claude-rules-respond'
+for one following Claude Code's settings.
 
 Example -- auto-approve reads:
 
@@ -4241,6 +4244,8 @@ Clears STATE's `:expanded-activity-group'."
                                          (map-nested-elt acp-notification '(params update title)))))
                           (cons :status (map-nested-elt acp-notification '(params update status)))
                           (cons :kind (map-nested-elt acp-notification '(params update kind)))
+                          (cons :tool-name (map-nested-elt acp-notification
+                                                           '(params update _meta claudeCode toolName)))
                           (cons :command (agent-shell--raw-input-command
                                           (map-nested-elt acp-notification '(params update rawInput))))
                           (cons :description (map-nested-elt acp-notification '(params update rawInput description)))
