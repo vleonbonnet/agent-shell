@@ -101,6 +101,21 @@
 (defvar agent-shell-session-strategy)
 (defvar agent-shell--state)
 
+(declare-function org-set-font-lock-defaults "org")
+(declare-function org-set-regexps-and-options "org")
+(defvar org-mode-map)
+
+(defcustom agent-shell-viewport-compose-in-org-syntax nil
+  "Non-nil to compose prompts as Org text, with its faces, keys and commands.
+
+The compose buffer's own keys come first, Org's `C-c C-c' for example
+still being the one that sends.  The prompt is sent as written, so the
+agent reads Org syntax.
+
+Applies to compose buffers opened from then on."
+  :type 'boolean
+  :group 'agent-shell)
+
 (defvar-local agent-shell-viewport--compose-snapshot nil
   "Alist with :content and :location from compose buffer before viewing history.")
 ;; The viewport buffer transitions between major modes which clears
@@ -1779,6 +1794,28 @@ For example, offer to kill associated shell session."
                   (kill-buffer shell-buffer))
                 shell-buffers)))))
 
+(defun agent-shell-viewport--set-org-parent (enable)
+  "With ENABLE non-nil, make the compose mode a child of `org-mode' too.
+
+Org commands refuse a buffer whose mode isn't."
+  (cond ((fboundp 'derived-mode-add-parents)
+         (derived-mode-add-parents 'agent-shell-viewport-edit-mode
+                                   (when enable '(org-mode))))
+        ;; Emacs 29 has a single parent, and Org's leads to `text-mode'.
+        (t
+         (put 'agent-shell-viewport-edit-mode 'derived-mode-parent
+              (if enable 'org-mode 'text-mode)))))
+
+(defun agent-shell-viewport--enable-org-syntax ()
+  "Give the current compose buffer the faces and keys of `org-mode'."
+  (require 'org)
+  ;; `org-element' signals an error at any other width.
+  (setq-local tab-width 8)
+  (org-set-regexps-and-options)
+  (org-set-font-lock-defaults)
+  (use-local-map (make-composed-keymap (list agent-shell-viewport-edit-mode-map
+                                             org-mode-map))))
+
 (define-derived-mode agent-shell-viewport-edit-mode text-mode "Agent Shell Viewport (Edit)"
   "Major mode for composing agent shell prompts.
 
@@ -1798,6 +1835,9 @@ For example, offer to kill associated shell session."
   (agent-shell--enable-dnd)
   (yank-media-handler "image/.*" #'agent-shell--yank-media-image)
   (agent-shell-viewport--update-header)
+  (agent-shell-viewport--set-org-parent agent-shell-viewport-compose-in-org-syntax)
+  (when agent-shell-viewport-compose-in-org-syntax
+    (agent-shell-viewport--enable-org-syntax))
   (let ((inhibit-read-only t))
     (erase-buffer))
   ;; A major-mode change keeps `buffer-undo-list', so without this undo
