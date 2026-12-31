@@ -7093,6 +7093,49 @@ For example:
                  :destination-dir temporary-file-directory
                  :no-error t))))
 
+(ert-deftest agent-shell--save-clipboard-image-on-windows-test ()
+  "On Windows, only a clipboard offering an image runs a command to save it."
+  (dolist (case '(;; Text.
+                  ((:targets . [TARGETS UNICODETEXT]) (:programs . ("magick" "powershell" "xclip")))
+                  ((:targets . nil) (:programs . ("magick" "powershell" "xclip")))
+                  ;; Images Emacs doesn't offer as PNG.
+                  ((:targets . [DIB BITMAP]) (:programs . ("xclip" "powershell" "magick"))
+                   (:ran . ("magick")))
+                  ((:targets . [DIBV5]) (:programs . ("powershell"))
+                   (:ran . ("powershell")))
+                  ;; ImageMagick can't read it.
+                  ((:targets . [DIBV5]) (:programs . ("magick" "powershell")) (:failing . "magick")
+                   (:ran . ("magick" "powershell")))))
+    (let ((destination-dir (make-temp-file "agent-shell-it's-" t))
+          (ran nil))
+      (unwind-protect
+          (cl-letf (((symbol-function 'w32-convert-standard-filename) #'identity)
+                    ((symbol-function 'gui-get-selection)
+                     (lambda (&rest _) (map-elt case :targets)))
+                    ((symbol-function 'executable-find)
+                     (lambda (command &rest _)
+                       (seq-contains-p (map-elt case :programs) command)))
+                    ((symbol-function 'call-process)
+                     (lambda (program _infile _destination _display &rest args)
+                       (push program ran)
+                       (if (equal program (map-elt case :failing))
+                           1
+                         ;; PowerShell's literal strings double a quote.
+                         (let ((script (seq-first (last args))))
+                           (write-region "png" nil
+                                         (if (string-match "Save('\\(.*\\)')\\'" script)
+                                             (string-replace "''" "'" (match-string 1 script))
+                                           script)
+                                         nil 'silent))
+                         0))))
+            (should (eq (and (let ((system-type 'windows-nt))
+                               (agent-shell--save-clipboard-image
+                                :destination-dir destination-dir :no-error t))
+                             t)
+                        (and (map-elt case :ran) t)))
+            (should (equal (nreverse ran) (map-elt case :ran))))
+        (delete-directory destination-dir t)))))
+
 (ert-deftest agent-shell-copy-dwim-copies-element-or-region-test ()
   (with-temp-buffer
     (insert "| A | B |

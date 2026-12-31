@@ -899,6 +899,33 @@ Assume screenshot file path will be appended to this list."
   :type '(repeat string)
   :group 'agent-shell)
 
+(defun agent-shell--save-windows-clipboard-image (file-path)
+  "Save the Windows clipboard's image to FILE-PATH, or signal an error.
+
+Runs ImageMagick, or .NET through PowerShell without it, but only for a
+clipboard offering an image.  Either takes long enough to feel each time
+text is pasted, which looks for an image first."
+  (unless (let ((targets (ignore-errors
+                           (gui-get-selection 'CLIPBOARD 'TARGETS)))
+                (case-fold-search t))
+            (and (vectorp targets)
+                 (seq-some (lambda (target)
+                             (string-match-p "image/\\|bitmap\\|dib\\|jpeg\\|tiff"
+                                             (symbol-name target)))
+                           targets)))
+    (error "No image in clipboard"))
+  (unless (or (and (executable-find "magick")
+                   (zerop (call-process "magick" nil nil nil "clipboard:" file-path)))
+              (and (executable-find "powershell")
+                   (zerop (call-process
+                           "powershell" nil nil nil "-NoProfile" "-Command"
+                           (concat "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; "
+                                   "$i = Get-Clipboard -Format Image; "
+                                   "if (-not $i) { $i = [System.Windows.Forms.Clipboard]::GetImage() }; "
+                                   "if (-not $i) { exit 1 }; "
+                                   (format "$i.Save('%s')" (string-replace "'" "''" file-path)))))))
+    (error "Neither magick nor powershell could save the clipboard's image")))
+
 (defcustom agent-shell-clipboard-image-handlers
   (list
    (list (cons :available-p (lambda ()
@@ -911,6 +938,10 @@ Assume screenshot file path will be appended to this list."
                          (write-region (or (gui-get-selection 'CLIPBOARD 'image/png)
                                            (error "No image/png in clipboard"))
                                        nil file-path nil 'silent)))))
+   ;; Before the commands below, as Windows ports of some answer with
+   ;; text, or a second later.
+   (list (cons :available-p (lambda () (eq system-type 'windows-nt)))
+         (cons :save #'agent-shell--save-windows-clipboard-image))
    (list (cons :command "wl-paste")
          (cons :save (lambda (file-path)
                        (with-temp-buffer
