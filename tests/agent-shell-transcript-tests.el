@@ -114,6 +114,40 @@
         (should (= (length messages) 1))
         (should (string-prefix-p "Transcript disabled:" (seq-first messages)))))))
 
+(ert-deftest agent-shell-transcript-in-writable-project-test ()
+  "A project that can hold .agent-shell/ keeps its transcripts there."
+  (agent-shell-sandbox directory
+    (let ((path (agent-shell--default-transcript-file-path)))
+      (should (equal (file-name-directory path)
+                     (expand-file-name ".agent-shell/transcripts/" directory)))
+      (should (file-directory-p (file-name-directory path))))))
+
+(ert-deftest agent-shell-transcript-outside-unwritable-project-test ()
+  "A project that can't hold .agent-shell/ gets a global transcript.
+Its shell is then killed without a question."
+  (agent-shell-sandbox directory
+    (let* ((project (file-name-as-directory (expand-file-name "my project" directory)))
+           (expected (expand-file-name
+                      (concat "agent-shell/transcripts/"
+                              (replace-regexp-in-string
+                               "[^[:alnum:]]" "-" (directory-file-name project))
+                              "/")
+                      directory)))
+      (make-directory project)
+      ;; Creating the directory really fails when a file has its name.
+      (write-region "" nil (expand-file-name ".agent-shell" project) nil 'silent)
+      (let ((shell (agent-shell-transcript-tests--start project)))
+        (with-current-buffer shell
+          (should (equal (file-name-directory agent-shell--transcript-file) expected))
+          (should (file-directory-p expected))
+          (should (local-variable-p 'shell-maker-prompt-before-killing-buffer))
+          (should-not shell-maker-prompt-before-killing-buffer)
+          ;; Starting text leaves every shell modified, which is what
+          ;; makes shell-maker ask.
+          (set-buffer-modified-p t))
+        (should (kill-buffer shell))
+        (should-not (buffer-live-p shell))))))
+
 (provide 'agent-shell-transcript-tests)
 
 ;;; agent-shell-transcript-tests.el ends here

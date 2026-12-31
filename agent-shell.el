@@ -13400,11 +13400,37 @@ on slow disks, at the price of losing that second if Emacs crashes."
 
 For example:
 
- project/.agent-shell/transcripts/."
-  (let* ((dir (agent-shell--dot-subdir "transcripts"))
+ project/.agent-shell/transcripts/.
+
+A project that can't hold that directory, being read-only for example,
+gets one named after it among the global files instead:
+
+ ~/.emacs.d/agent-shell/transcripts/-path-to-project/."
+  (let* ((dir (condition-case nil
+                  (agent-shell--dot-subdir "transcripts")
+                (file-error (agent-shell--global-transcripts-dir (agent-shell-cwd)))))
          (filename (format-time-string "%F-%H-%M-%S.md"))
          (filepath (expand-file-name filename dir)))
     filepath))
+
+(defun agent-shell--global-transcripts-dir (project-root)
+  "Return the directory for PROJECT-ROOT's transcripts outside of it.
+
+Created if needed.  Without a transcript, killing the shell asks whether
+to save one, even when killed from a timer or process filter.
+
+For example:
+
+  (agent-shell--global-transcripts-dir \"/path/to/project/\")
+  => \"/home/user/.emacs.d/agent-shell/transcripts/-path-to-project/\""
+  (let ((dir (file-name-as-directory
+              (agent-shell--global-file
+               "transcripts"
+               (replace-regexp-in-string
+                "[^[:alnum:]]" "-"
+                (directory-file-name (expand-file-name project-root)))))))
+    (make-directory dir t)
+    dir))
 
 (defun agent-shell--transcript-file-path ()
   "Return the transcript file path, or nil if disabled."
