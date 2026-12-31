@@ -91,6 +91,7 @@
 (require 'agent-shell-google)
 (require 'agent-shell-goose)
 (require 'agent-shell-heartbeat)
+(require 'agent-shell-hold)
 (require 'agent-shell-line-diff)
 (require 'agent-shell-list-edit)
 (require 'agent-shell-active-message)
@@ -1689,6 +1690,8 @@ through to `acp-make-client')."
         (cons :set-session-mode nil)
         (cons :set-config-options nil)
         (cons :init-finished nil)
+        ;; See agent-shell-hold.el.
+        (cons :hold nil)
         ;; See agent-shell-connection.el.
         (cons :connection-error nil)
         (cons :connection-since nil)
@@ -3551,11 +3554,14 @@ Flow:
              (agent-shell--handle :command command :shell-buffer shell-buffer)))
           ;; Needs to send ACP initialize request
           ((not (map-elt (agent-shell--state) :initialized))
-           (agent-shell--initiate-handshake
+           (agent-shell-hold--start
             :shell-buffer shell-buffer
-            :on-initiated (lambda ()
-                            (map-put! (agent-shell--state) :initialized t)
-                            (agent-shell--handle :command command :shell-buffer shell-buffer))))
+            :start (lambda ()
+                     (agent-shell--initiate-handshake
+                      :shell-buffer shell-buffer
+                      :on-initiated (lambda ()
+                                      (map-put! (agent-shell--state) :initialized t)
+                                      (agent-shell--handle :command command :shell-buffer shell-buffer))))))
           ;; Needs to send ACP authenticate request (optional)
           ((and (map-elt (agent-shell--state) :needs-authentication)
                 (not (map-elt (agent-shell--state) :authenticated)))
@@ -5709,6 +5715,7 @@ For example, shut down ACP client."
   "Shut down shell activity."
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
+  (agent-shell-hold--cancel)
   (when (map-elt (agent-shell--state) :client)
     (acp-shutdown :client (map-elt (agent-shell--state) :client))
     (map-put! (agent-shell--state) :client nil)
@@ -6343,8 +6350,11 @@ variable (see makunbound)"))
                    (funcall (map-elt config :client-maker) (current-buffer)))
         (kill-buffer shell-buffer)
         (error "No way to create a new client"))
-      (let ((command (map-elt (funcall (map-elt config :client-maker) (current-buffer)) :command)))
-        (unless (executable-find command t)
+      (let* ((client (funcall (map-elt config :client-maker) (current-buffer)))
+             (command (map-elt client :command)))
+        ;; What holds the shell may be about to install it.
+        (unless (or (executable-find command t)
+                    (agent-shell-hold--reason :client client))
           (kill-buffer shell-buffer)
           (error "%s" (agent-shell--make-missing-executable-error
                        :executable command
