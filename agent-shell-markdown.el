@@ -313,6 +313,14 @@ When nil, fall back to ASCII pipes and dashes.")
 (defvar agent-shell-markdown-table-zebra-stripe t
   "When non-nil, alternate row backgrounds in tables for readability.")
 
+(defcustom agent-shell-markdown-source-block-padding t
+  "When non-nil, draw a blank line above and below a source block's panel.
+
+When nil, the panel starts at its language label and ends at its last
+line of code.  The blank line under the label stays either way."
+  :type 'boolean
+  :group 'agent-shell-markdown)
+
 (defvar agent-shell-markdown-list-bullets '("•" "◦")
   "Bullet glyphs for unordered lists, cycled by nesting depth.
 The Nth entry renders at depth N, wrapping past the end, so the
@@ -2482,7 +2490,9 @@ with `emacs-lisp-mode' face properties on the body and a
                    ;; Top vpad `\\n' + label + middle vpad `\\n' + a
                    ;; second `\\n' that becomes the first column of the
                    ;; line carrying body content.
-                   (header (concat vpad-line label vpad-line vpad-line))
+                   (header (concat (when agent-shell-markdown-source-block-padding
+                                     vpad-line)
+                                   label vpad-line vpad-line))
                    (carried (agent-shell-markdown--carry-properties body-start)))
               (goto-char body-start)
               (insert header)
@@ -2507,7 +2517,8 @@ with `emacs-lisp-mode' face properties on the body and a
                              (eq (char-after (marker-position body-end)) ?\n))
                     (goto-char (1+ (marker-position body-end)))
                     (let ((vpad-start (point)))
-                      (insert vpad-line)
+                      (when agent-shell-markdown-source-block-padding
+                        (insert vpad-line))
                       (when carried
                         (add-text-properties vpad-start (point) carried))
                       (setq panel-bottom (point)))))

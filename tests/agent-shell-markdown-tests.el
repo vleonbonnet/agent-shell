@@ -2269,6 +2269,31 @@ body
 
 " (agent-shell-markdown-source-block))))))
 
+(ert-deftest agent-shell-markdown-source-block-padding-off ()
+  ;; The panel starts at its label and ends at its last line of code, and
+  ;; the untinted blank lines apart from it stay.
+  (let ((agent-shell-markdown-source-block-padding nil))
+    (should (equal (agent-shell-markdown--deconstruct
+                    (agent-shell-markdown-convert "Before\n```\none\n```\n```\ntwo\n```\nAfter\n"))
+                   '(("Before\n\n" nil)
+                     ("snippet ⧉" (agent-shell-markdown-source-block-language))
+                     ("\n\none\n" (agent-shell-markdown-source-block))
+                     ("\n" nil)
+                     ("snippet ⧉" (agent-shell-markdown-source-block-language))
+                     ("\n\ntwo\n" (agent-shell-markdown-source-block))
+                     ("\nAfter\n" nil))))
+    ;; Copying gives the code from its first line to its last.
+    (with-temp-buffer
+      (insert "```\none\ntwo\n```\nAfter\n")
+      (agent-shell-markdown-replace-markup)
+      (dolist (text '("snippet" "one" "two"))
+        (goto-char (point-min))
+        (search-forward text)
+        (should (equal (agent-shell-markdown-source-block-at-point (match-beginning 0))
+                       "one\ntwo")))
+      (search-forward "After")
+      (should-not (agent-shell-markdown-source-block-at-point (match-beginning 0))))))
+
 (ert-deftest agent-shell-markdown-convert-source-block-language-label ()
   ;; Every fence renders with an actionable label inserted as real
   ;; buffer text directly above the body — "LANG ⧉" when a language
