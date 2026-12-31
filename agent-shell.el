@@ -7409,6 +7409,21 @@ width is unchanged, down to a comparison."
                  (agent-shell--header-width (current-buffer))))
     (agent-shell--update-header-and-mode-line)))
 
+(defun agent-shell--svg-font-family ()
+  "Return the font families to draw SVG text with, by order of preference.
+
+The default font may lack the header's \"➤\", which librsvg then looks
+for in the other families named.  On Windows, it looks nowhere else.
+
+For example:
+
+  \"Fira Code, DejaVu Sans Mono, Segoe UI Symbol, sans-serif\""
+  (string-join (seq-uniq (list (face-attribute 'default :family)
+                               "DejaVu Sans Mono"
+                               "Segoe UI Symbol"
+                               "sans-serif"))
+               ", "))
+
 (cl-defun agent-shell--make-header-model (state &key position status key-hints menu-keys width)
   "Create a header model alist from STATE and the given header fields.
 The model contains all inputs needed to render the header.  POSITION,
@@ -7429,7 +7444,7 @@ defaulting to the frame width."
     (:session-title . ,(map-nested-elt state '(:session :title)))
     (:width . ,(or width (frame-pixel-width)))
     (:font-height . ,(frame-char-height))
-    (:font-family . ,(face-attribute 'default :family))
+    (:font-family . ,(agent-shell--svg-font-family))
     (:font-size . ,(if-let* (((display-graphic-p))
                              (font (face-attribute 'default :font))
                              ((fontp font))

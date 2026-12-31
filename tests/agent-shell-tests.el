@@ -2408,6 +2408,45 @@ Non-select options are never offered."
                                (cons '(:more-config-option-count . 2)
                                      header-model)))))))
 
+(ert-deftest agent-shell--render-header-model-svg-font-families-test ()
+  "Test every text of the graphical header names fonts holding its separator.
+
+librsvg doesn't reliably inherit them from the svg element."
+  (skip-unless (image-type-available-p 'svg))
+  (let ((agent-shell-header-style 'graphical)
+        (svg nil))
+    (with-temp-buffer
+      (setq-local major-mode 'agent-shell-mode)
+      (setq-local agent-shell--state (agent-shell--make-state :buffer (current-buffer)))
+      (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                ((symbol-function 'agent-shell--mode-line-model-menu) #'make-sparse-keymap)
+                ((symbol-function 'agent-shell--mode-line-combined-menu) #'make-sparse-keymap)
+                ((symbol-function 'agent-shell--fetch-agent-icon) #'ignore)
+                ((symbol-function 'agent-shell--make-agent-fallback-icon) #'ignore)
+                ((symbol-function 'agent-shell--svg-fill-color) (lambda (_face) "#000000"))
+                ((symbol-function 'svg-image)
+                 (lambda (image &rest _)
+                   (setq svg image)
+                   '(image))))
+        (agent-shell--render-header-model-uncached
+         `((:buffer-name . "Codex")
+           (:model-name . "Large")
+           (:project-name . "project")
+           (:width . 800)
+           (:font-height . 16)
+           (:font-size . 12)
+           (:font-family . ,(cl-letf (((symbol-function 'face-attribute)
+                                       (lambda (&rest _) "Sample Mono")))
+                              (map-elt (agent-shell--make-header-model agent-shell--state)
+                                       :font-family)))
+           (:key-hints . (((:key . "n") (:description . "next"))))))))
+    (let ((texts (dom-by-tag svg 'text)))
+      (should (string-search "➤" (dom-texts svg)))
+      (should (> (length texts) 2))
+      (dolist (text texts)
+        (should (equal (dom-attr text 'font-family)
+                       "Sample Mono, DejaVu Sans Mono, Segoe UI Symbol, sans-serif"))))))
+
 (ert-deftest agent-shell--shell-response-start-ignores-quoted-marker-test ()
   "The response starts at shell-maker's own delimiter, not at a quoted one.
 An agent asked about `<shell-maker-end-of-prompt>' writes those
