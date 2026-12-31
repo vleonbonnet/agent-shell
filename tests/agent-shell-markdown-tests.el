@@ -3836,6 +3836,45 @@ buffer and one image is displayed in its place."
         (should windows)
         (should (seq-every-p #'null windows))))))
 
+(ert-deftest agent-shell-markdown-table-window-is-laid-out-for ()
+  ;; A buffer no window shows lays its tables out for the window it names,
+  ;; and stamps them with its width.
+  (let ((measured '())
+        (window (selected-window)))
+    (cl-letf (((symbol-function 'agent-shell-markdown--display-width)
+               (lambda (&optional window)
+                 (push window measured)
+                 80)))
+      (with-temp-buffer
+        (setq agent-shell-markdown-table-window window)
+        (insert "| A |\n|---|\n| 1 |\n")
+        (agent-shell-markdown-replace-markup)
+        (should (equal measured (list window)))
+        (should (equal (get-text-property (point-min) 'agent-shell-markdown-table-width)
+                       (window-body-width window t)))
+        ;; It wins over the window showing the buffer.
+        (let ((other (split-window)))
+          (unwind-protect
+              (save-window-excursion
+                (set-window-buffer window (current-buffer))
+                (setq agent-shell-markdown-table-window other
+                      measured nil)
+                (agent-shell-markdown-rerender-table :position (point-min))
+                (should (equal measured (list other)))
+                ;; Laid out for another width.
+                (put-text-property (point-min) (1- (point-max))
+                                   'agent-shell-markdown-table-width 1)
+                (setq measured nil)
+                (agent-shell-markdown-rerender-tables)
+                (should (equal measured (list other)))
+                ;; Its window is gone.
+                (delete-window other)
+                (setq measured nil)
+                (agent-shell-markdown-rerender-table :position (point-min))
+                (should (equal measured (list window))))
+            (when (window-live-p other)
+              (delete-window other))))))))
+
 (ert-deftest agent-shell-markdown-rerender-tables-noop-when-undisplayed ()
   ;; With no window showing the buffer there is nothing to measure
   ;; against, so re-rendering leaves the buffer untouched (never

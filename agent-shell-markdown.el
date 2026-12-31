@@ -4472,6 +4472,27 @@ the cell under point."
   (dolist (property '(keymap cursor-sensor-functions))
     (agent-shell-markdown--add-rear-nonsticky start end property)))
 
+(defvar-local agent-shell-markdown-table-window nil
+  "Window tables of the current buffer are laid out for, or nil.
+
+When nil, that is the window showing the buffer.  Set it in a buffer
+that no window shows, whose rendering is then copied to one that is
+shown.  For example:
+
+  (let ((window (get-buffer-window buffer t)))
+    (with-temp-buffer
+      (setq agent-shell-markdown-table-window window)
+      (insert \"| A |\\n|---|\\n| 1 |\\n\")
+      (agent-shell-markdown-replace-markup)
+      (buffer-string)))")
+
+(defun agent-shell-markdown--table-window ()
+  "Return the window to lay out the current buffer's tables for, or nil.
+See `agent-shell-markdown-table-window'."
+  (if (window-live-p agent-shell-markdown-table-window)
+      agent-shell-markdown-table-window
+    (get-buffer-window (current-buffer) t)))
+
 (defun agent-shell-markdown--render-table (table)
   "Render TABLE by replacing [:start, :end] with the rendered :source.
 
@@ -4494,7 +4515,7 @@ rendered region from inheriting either of our two properties."
   (let* ((source (map-elt table :source))
          (table-start (map-elt table :start))
          (table-end (map-elt table :end))
-         (window (get-buffer-window (current-buffer) t))
+         (window (agent-shell-markdown--table-window))
          ;; The window pixel width column widths were measured against
          ;; (nil when off-screen / string-width).  Stashed so
          ;; `agent-shell-markdown-rerender-tables' can re-lay out only the
@@ -4563,10 +4584,10 @@ realigned once shown, while tables already correct for the current
 display are left untouched.
 
 A no-op when the buffer isn't displayed (nothing to measure
-against) or when every table is already laid out for the current
-display, so it is safe to call on display, on resize and on a font
-change."
-  (when-let* ((window (get-buffer-window (current-buffer) t))
+against, see `agent-shell-markdown-table-window') or when every table
+is already laid out for the current display, so it is safe to call on
+display, on resize and on a font change."
+  (when-let* ((window (agent-shell-markdown--table-window))
               (width (window-body-width window t))
               (font (agent-shell-markdown--table-font window)))
     (let ((regions nil))
