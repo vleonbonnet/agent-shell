@@ -114,6 +114,13 @@ They leave many shortest edits to choose from."
                                        (agent-shell--format-diff-as-text diff))))
                        (list old new expected)))))))
 
+(ert-deftest agent-shell-line-diff-counts-lines-like-headers-test ()
+  "Changed lines that read as a diff's file header are counted."
+  (should (equal (agent-shell--diff-line-stats
+                  '((:old . "-- drop it\nselect 1;\n")
+                    (:new . "select 1;\n++i;\n++j;\n")))
+                 '((:added . 2) (:removed . 1)))))
+
 (ert-deftest agent-shell-line-diff-runs-no-process-test ()
   "A typical edit's counts and diff start no process, and keep their faces."
   (let ((diff `((:old . ,(agent-shell-line-diff-tests--lines 1 30))

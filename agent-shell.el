@@ -5382,12 +5382,13 @@ returns:
       (agent-shell-line-diff-insert :old (map-elt diff :old)
                                     :new (map-elt diff :new)
                                     :context 0)
+      ;; Past the file header, whose lines a removed "-- comment" or an
+      ;; added "++i;" look like.
       (goto-char (point-min))
+      (re-search-forward "^@@" nil 'move)
       (let ((added 0) (removed 0))
         (while (not (eobp))
-          (cond ((looking-at "^\\+\\+\\+"))
-                ((looking-at "^---"))
-                ((looking-at "^\\+") (setq added (1+ added)))
+          (cond ((looking-at "^\\+") (setq added (1+ added)))
                 ((looking-at "^-") (setq removed (1+ removed))))
           (forward-line 1))
         (list (cons :added added)
