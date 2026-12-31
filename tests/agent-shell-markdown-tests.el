@@ -3647,6 +3647,39 @@ after" nil)))))
         ;; The long word was broken: no line holds it whole.
         (should-not (string-match-p "agent-shell-markdown" rendered))))))
 
+(ert-deftest agent-shell-markdown-table-short-columns-stay-whole ()
+  ;; Narrowed in proportion, a column loses a character or two and breaks
+  ;; its short cells, unless the option keeps it whole.
+  (let* ((agent-shell-markdown-table-max-width-fraction 1.0)
+         (markdown (concat "| # | Status | Item | Next |\n"
+                           "|---|---|---|---|\n"
+                           "| 1 | - done | Review the last thirty days of the logs for the pattern"
+                           " | Nothing more to do here at all |\n"
+                           "| 12 | - scheduled | Write the instructions for the next release of it"
+                           " | Wait for the answer then send the summary |\n"))
+         (lines (lambda (window-width)
+                  (cl-letf (((symbol-function 'agent-shell-markdown--display-width)
+                             (lambda (&optional _window) window-width)))
+                    (split-string (substring-no-properties
+                                   (agent-shell-markdown-convert markdown))
+                                  "\n" t))))
+         (whole-p (lambda (lines)
+                    (and (seq-some (apply-partially #'string-search "│ - done      │") lines)
+                         (seq-some (apply-partially #'string-search "│ - scheduled │") lines)
+                         t))))
+    (dolist (case '(;; WINDOW-WIDTH SHORT-COLUMN WHOLE
+                    (60 nil nil)
+                    (60 16 t)
+                    (45 16 t)
+                    ;; Wider than the option covers.
+                    (60 10 nil)
+                    ;; Too narrow a window for the short columns whole.
+                    (24 16 nil)))
+      (pcase-let* ((`(,window-width ,agent-shell-markdown-table-short-column ,whole) case)
+                   (rendered (funcall lines window-width)))
+        (should (eq (funcall whole-p rendered) whole))
+        (should (<= (apply #'max (seq-map #'string-width rendered)) window-width))))))
+
 (ert-deftest agent-shell-markdown-table-longest-word-breaks-at-cjk-chars ()
   ;; Words are unbreakable; line-breakable (category `|') characters
   ;; contribute their own char-width.  Emoji sequences are not

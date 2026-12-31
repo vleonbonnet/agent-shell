@@ -310,6 +310,19 @@ When nil, fall back to ASCII pipes and dashes.")
 (defvar agent-shell-markdown-table-max-width-fraction 0.9
   "Fraction of window width to use as max table width when wrapping.")
 
+(defcustom agent-shell-markdown-table-short-column nil
+  "Columns up to which a table column is kept as wide as its widest cell.
+
+A table wider than its window has its columns narrowed in proportion,
+which breaks short cells over several lines to save a column or two.
+With a number, the columns at most that wide keep their width and the
+others are narrowed more, as long as the table fits the window that way.
+
+For example, 16 keeps a column of cells like \"in progress\" whole."
+  :type '(choice (const :tag "Narrow every column" nil)
+                 natnum)
+  :group 'agent-shell-markdown)
+
 (defvar agent-shell-markdown-table-zebra-stripe t
   "When non-nil, alternate row backgrounds in tables for readability.")
 
@@ -3929,6 +3942,25 @@ Accounts for borders and padding (`| X | Y |' = 2 padding +
 1 pipe per column, plus one leading pipe)."
   (+ 1 (seq-reduce (lambda (acc w) (+ acc w 3)) widths 0)))
 
+(cl-defun agent-shell-markdown--table-keep-short-columns (&key natural-widths min-widths target)
+  "Return MIN-WIDTHS with the short columns at their NATURAL-WIDTHS.
+
+Short columns are those `agent-shell-markdown-table-short-column'
+covers.  Return MIN-WIDTHS as is when the table can't fit TARGET with
+them whole.
+
+For example, with that option at 16, NATURAL-WIDTHS (2 13 60),
+MIN-WIDTHS (2 9 8) and TARGET 45 yield (2 13 8)."
+  (let ((kept (seq-mapn (lambda (natural minimum)
+                          (if (and agent-shell-markdown-table-short-column
+                                   (<= natural agent-shell-markdown-table-short-column))
+                              natural
+                            minimum))
+                        natural-widths min-widths)))
+    (if (<= (agent-shell-markdown--table-total-width kept) target)
+        kept
+      min-widths)))
+
 (defun agent-shell-markdown--table-allocate-widths (natural-widths min-widths target)
   "Shrink NATURAL-WIDTHS proportionally to fit TARGET, respecting MIN-WIDTHS.
 
@@ -3937,9 +3969,16 @@ below which word-wrapping alone keeps content intact.  When even
 those minimums cannot fit TARGET (a window narrower than the longest
 words), columns shrink below them down to a single column and the
 cell wrapper hard-breaks those long words across lines, so the table
-still fits rather than overflowing and line-wrapping as a whole."
+still fits rather than overflowing and line-wrapping as a whole.
+
+Columns `agent-shell-markdown-table-short-column' covers keep their
+natural width when the table can fit TARGET with them whole."
   (let* ((total (agent-shell-markdown--table-total-width natural-widths))
          (excess (- total target))
+         (min-widths (agent-shell-markdown--table-keep-short-columns
+                      :natural-widths natural-widths
+                      :min-widths min-widths
+                      :target target))
          (floors (if (> (agent-shell-markdown--table-total-width min-widths) target)
                      (make-list (length min-widths) 1)
                    min-widths)))
