@@ -4006,6 +4006,54 @@ means \"not cached yet\", no sentinel needed."
                         plain-px))
                    agent-shell-markdown--table-face-width-cache)))))
 
+(defvar-local agent-shell-markdown--table-glyph-width-cache nil
+  "Hash table mapping a character as displayed to its columns.
+Keys are as made by `agent-shell-markdown--table-glyph-width'.  Lives in
+the destination buffer, like `agent-shell-markdown--table-face-width-cache'.")
+
+(defun agent-shell-markdown--composing-char-p (char)
+  "Return non-nil if CHAR is drawn as one glyph with a neighbor.
+That's a variation selector, a joiner, a skin tone or half of a flag."
+  (or (zerop (char-width char))
+      (<= #x1F1E6 char #x1F1FF)
+      (<= #x1F3FB char #x1F3FF)))
+
+(cl-defun agent-shell-markdown--table-glyph-width (&key text pos window)
+  "Return the columns the character at POS in TEXT is drawn over, or nil.
+
+Only a non-ASCII character that a graphic WINDOW draws alone is
+measured, and it never counts less than its `char-width'.
+
+For example, an emoji 16 pixels wide in a window whose columns take 7
+yields 2.29, though its `char-width' is 2."
+  (let ((char (aref text pos))
+        (next (and (< (1+ pos) (length text)) (aref text (1+ pos)))))
+    (when (and (> char 127)
+               (window-live-p window)
+               (display-graphic-p (window-frame window))
+               (not (agent-shell-markdown--composing-char-p char))
+               (not (and next (agent-shell-markdown--composing-char-p next)))
+               ;; Joined to the one before.
+               (not (and (> pos 0) (= (aref text (1- pos)) #x200D))))
+      (with-current-buffer (window-buffer window)
+        (unless agent-shell-markdown--table-glyph-width-cache
+          (setq agent-shell-markdown--table-glyph-width-cache
+                (make-hash-table :test 'equal)))
+        (let ((key (list char
+                         (get-text-property pos 'face text)
+                         (get-text-property pos 'display text)
+                         (window-font-width window)
+                         face-remapping-alist)))
+          (or (gethash key agent-shell-markdown--table-glyph-width-cache)
+              ;; Without a measure, callers count `char-width'.
+              (ignore-errors
+                (puthash key
+                         (max (char-width char)
+                              (/ (float (agent-shell-markdown--table-measure-string
+                                         (substring text pos (1+ pos)) window))
+                                 (agent-shell-markdown--table-char-pixel-width window)))
+                         agent-shell-markdown--table-glyph-width-cache))))))))
+
 (cl-defun agent-shell-markdown--table-wrap-char-width (text pos &optional window)
   "Return the display width contribution of the char at POS in TEXT.
 
@@ -4023,23 +4071,26 @@ ratio (see `agent-shell-markdown--table-face-width-ratio') so wrap
 decisions match the rendered width.  This catches themes where
 inline-code or bold faces pull in a wider/narrower font and the
 unscaled `char-width' undercounts — letting an N-char wrap line
-overflow an N-cell column and push the right pipe out of line."
-  (let* ((ch (seq-elt text pos))
-         (base (if (= ch #xFE0F) 1 (char-width ch))))
-    (if-let* ((face (and window
-                         (window-live-p window)
-                         (display-graphic-p)
-                         (fboundp 'window-text-pixel-size)
-                         (get-text-property pos 'face text))))
-        ;; TODO: Make this fallback observable.  Discarding the error
-        ;; means a broken pixel path silently degrades to char-width
-        ;; alignment; stashing the last error in a defvar would be
-        ;; enough to diagnose it.
-        (condition-case nil
-            (* base (agent-shell-markdown--table-face-width-ratio
-                     face window))
-          (error base))
-      base)))
+overflow an N-cell column and push the right pipe out of line.  A
+non-ASCII char, whose glyph may be wider than its columns, is measured
+itself (see `agent-shell-markdown--table-glyph-width')."
+  (or (agent-shell-markdown--table-glyph-width :text text :pos pos :window window)
+      (let* ((ch (seq-elt text pos))
+             (base (if (= ch #xFE0F) 1 (char-width ch))))
+        (if-let* ((face (and window
+                             (window-live-p window)
+                             (display-graphic-p)
+                             (fboundp 'window-text-pixel-size)
+                             (get-text-property pos 'face text))))
+            ;; TODO: Make this fallback observable.  Discarding the error
+            ;; means a broken pixel path silently degrades to char-width
+            ;; alignment; stashing the last error in a defvar would be
+            ;; enough to diagnose it.
+            (condition-case nil
+                (* base (agent-shell-markdown--table-face-width-ratio
+                         face window))
+              (error base))
+          base))))
 
 (defun agent-shell-markdown--table-image-run-end (text pos)
   "Return the end of the image run at POS in TEXT, or nil.

@@ -4439,6 +4439,47 @@ returns (agent-shell-markdown-table agent-shell-markdown-table-zebra)."
   (should (equal '("❌ Killed")
                  (agent-shell-markdown--table-wrap-text "❌ Killed" 9))))
 
+(ert-deftest agent-shell-markdown-table-wraps-at-drawn-width ()
+  ;; An emoji may be drawn wider than its two columns, here over 16 pixels
+  ;; in a font whose columns take 7.  Counted as two, a cell of them passed
+  ;; its column's pixels, then got no padding and pushed the border out.
+  (let ((measured '()))
+    (cl-letf* (((symbol-function 'display-graphic-p) (lambda (&optional _display) t))
+               ((symbol-function 'window-font-width) (lambda (&optional _window _face) 7))
+               ((symbol-function 'agent-shell-markdown--table-measure-string)
+                (lambda (str _window)
+                  (push (substring-no-properties str) measured)
+                  (seq-reduce #'+
+                              (seq-map-indexed
+                               (lambda (char index)
+                                 (pcase (get-text-property index 'display str)
+                                   (`(space :width (,pixels)) pixels)
+                                   (_ (if (= char ?✅) 16 (* 7 (char-width char))))))
+                               str)
+                              0))))
+      (with-temp-buffer
+        (save-window-excursion
+          (set-window-buffer (selected-window) (current-buffer))
+          (dolist (cell '("✅✅✅✅ x" "✅ all four passed" "✅✅✅✅✅✅✅✅" "plain words here"))
+            (let ((lines (split-string (agent-shell-markdown--render-table-data-row
+                                        :processed-cells (list cell)
+                                        :col-widths '(9)
+                                        :window (selected-window))
+                                       "\n")))
+              (should (length> lines 1))
+              (dolist (line lines)
+                (should (= (agent-shell-markdown--table-measure-string line nil)
+                           ;; The column, a space at each side, two borders.
+                           (* 7 (+ 9 2 2)))))))
+          ;; Each glyph is measured once.
+          (should (= (seq-count (lambda (str) (equal str "✅")) measured) 1))
+          ;; One composed with a neighbor keeps its columns, as does a
+          ;; narrow glyph.
+          (dolist (text '("✅\uFE0F" "👍🏽" "👩\u200D🔬" "🇫🇷" "é"))
+            (should (= (agent-shell-markdown--table-wrap-char-width
+                        text 0 (selected-window))
+                       (char-width (aref text 0))))))))))
+
 (ert-deftest agent-shell-markdown-text-has-face-p ()
   ;; Detects whether a string carries a `face' property anywhere —
   ;; the trigger for routing table cell measurement through the
