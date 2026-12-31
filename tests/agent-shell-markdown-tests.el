@@ -3567,6 +3567,28 @@ after" nil)))))
 │      │ 紀音楽の概念を根本から問 │
 │      │ い直した                 │")))))
 
+(ert-deftest agent-shell-markdown-table-fits-inside-its-indentation ()
+  ;; A `line-prefix' is drawn left of each row, so a table as wide as the
+  ;; window would have its rows wrapped by the display.
+  (let ((agent-shell-markdown-table-max-width-fraction 1.0)
+        (markdown (concat "| Name | Detail |\n|---|---|\n"
+                          "| x | Handles input one token at a time |\n")))
+    (dolist (case '((nil . 30) ("    " . 26) ((space :width 4) . 30)))
+      (with-temp-buffer
+        (insert (propertize markdown 'line-prefix (car case)))
+        (dolist (window-width '(30 20))
+          (cl-letf (((symbol-function 'agent-shell-markdown--display-width)
+                     (lambda (&optional _window) window-width)))
+            ;; First laid out, then again as on a resize.
+            (if (= window-width 30)
+                (agent-shell-markdown-replace-markup)
+              (agent-shell-markdown-rerender-table :position (point-min))))
+          (let ((width (- (cdr case) (- 30 window-width))))
+            (should (<= (- width 1)
+                        (apply #'max (mapcar #'string-width
+                                             (split-string (buffer-string) "\n")))
+                        width))))))))
+
 (ert-deftest agent-shell-markdown-table-hard-breaks-long-words-to-fit ()
   ;; When the window is narrower than a column's longest unbreakable
   ;; word, the table must shrink that column below the word and

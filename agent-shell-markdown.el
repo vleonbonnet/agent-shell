@@ -5407,7 +5407,10 @@ WINDOW, when given, is the destination window used for pixel-
 accurate width measurement of non-ASCII cell content (emoji,
 CJK) so right borders align across rows.  Without it,
 measurement falls back to `string-width' — fine for ASCII but
-prone to a few-pixel drift on emoji-heavy tables."
+prone to a few-pixel drift on emoji-heavy tables.
+
+A `line-prefix' on SOURCE, such as the indentation of a response's
+body, takes its columns from the window's."
   (agent-shell-with-work-buffer
     (insert source)
     (agent-shell-markdown--restore-face-from-font-lock-face
@@ -5424,8 +5427,10 @@ prone to a few-pixel drift on emoji-heavy tables."
                           :rows rows :window window))
            (natural-widths (map-elt preprocessed :natural-widths))
            (processed-rows (map-elt preprocessed :processed-rows))
+           (prefix (get-text-property 0 'line-prefix source))
            (target-width (when agent-shell-markdown-table-wrap-columns
-                           (floor (* (agent-shell-markdown--display-width window)
+                           (floor (* (max 1 (- (agent-shell-markdown--display-width window)
+                                               (if (stringp prefix) (string-width prefix) 0)))
                                      agent-shell-markdown-table-max-width-fraction))))
            (needs-allocation (and target-width
                                   (> (agent-shell-markdown--table-total-width
