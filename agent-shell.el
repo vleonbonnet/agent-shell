@@ -77,6 +77,7 @@
 (require 'agent-shell-claude-rules)
 (require 'agent-shell-completion)
 (require 'agent-shell-config)
+(require 'agent-shell-connection)
 (require 'agent-shell-cursor)
 (require 'agent-shell-deepseek)
 (require 'agent-shell-devcontainer)
@@ -1688,6 +1689,11 @@ through to `acp-make-client')."
         (cons :set-session-mode nil)
         (cons :set-config-options nil)
         (cons :init-finished nil)
+        ;; See agent-shell-connection.el.
+        (cons :connection-error nil)
+        (cons :connection-since nil)
+        (cons :connection-retrying nil)
+        (cons :connection-config nil)
         (cons :session (list (cons :id nil)
                              (cons :config-options nil)
                              (cons :model-id nil)
@@ -1864,6 +1870,7 @@ per-start aliasing is disabled (see the `:alias-commands nil' call in
   (agent-shell--user-error-if-failed)
   (agent-shell--restore-shell-maker-state)
   (unless (or (map-nested-elt agent-shell--state '(:session :id))
+              (map-elt agent-shell--state :connection-error)
               (eq agent-shell-session-strategy 'new-deferred))
     (user-error "Starting agent, please wait"))
   (if (shell-maker-busy)
@@ -2248,7 +2255,8 @@ Works from both shell and viewport buffers."
 (defun agent-shell-reload ()
   "Reload the current session by restarting with the same session ID.
 
-In a shell whose session couldn't be resumed, retries resuming it.
+In a shell whose session couldn't be resumed, or whose agent exited,
+retries resuming it.
 
 Works from both shell and viewport buffers."
   (declare (modes agent-shell-mode
@@ -2259,7 +2267,8 @@ Works from both shell and viewport buffers."
                            (user-error "Not in a shell or viewport buffer")))
          (state (buffer-local-value 'agent-shell--state shell-buffer))
          (session-id (or (map-nested-elt state '(:session :id))
-                         (and (eq (agent-shell-status :shell-buffer shell-buffer) 'failed)
+                         (and (memq (agent-shell-status :shell-buffer shell-buffer)
+                                    '(failed disconnected))
                               (map-elt state :resume-session-id)))))
     (unless session-id
       (user-error "No active session to reload"))
@@ -3252,12 +3261,18 @@ When SHELL-BUFFER is non-nil, check that buffer instead of the current one.
 Returns one of:
   `failed'  - Shell can't be used, for example its session couldn't
               be resumed (see `:failure' in `agent-shell--state').
+  `disconnected' - Agent exited (see `:connection-error').  Submitting
+              a prompt starts it again and resumes the conversation.
   `busy'    - Agent is actively processing.
   `blocked' - Agent is waiting for a permission response.
   `ready'   - Agent is idle and ready for input."
   (with-current-buffer (or shell-buffer (current-buffer))
     (cond
      ((map-elt agent-shell--state :failure) 'failed)
+     ((map-elt agent-shell--state :connection-error)
+      (if (map-elt agent-shell--state :connection-retrying)
+          'busy
+        'disconnected))
      ((and (shell-maker-busy)
            (or (agent-shell--permission-pending-p)
                (agent-shell-elicitation--pending-p))) 'blocked)
@@ -3354,7 +3369,7 @@ See also `agent-shell-confirm-interrupt'."
      ;; to land above (see `agent-shell-persistent-prompt-enabled').
      (when agent-shell-persistent-prompt-enabled
        (agent-shell--print-prompt))
-     (agent-shell--handle
+     (agent-shell-connection--submit
       :command command
       :shell-buffer (map-elt shell :buffer)))))
 
@@ -3499,6 +3514,7 @@ Flow:
       (agent-shell--user-error-if-failed))
     (when (and command
                (not (eq agent-shell-session-strategy 'new-deferred))
+               (not (map-elt (agent-shell--state) :connection-retrying))
                (not (map-nested-elt (agent-shell--state) '(:session :id))))
       (user-error "Starting agent, please wait"))
     (map-put! (agent-shell--state) :request-count
@@ -3550,7 +3566,7 @@ Flow:
                                 (agent-shell--handle :command command :shell-buffer shell-buffer))))
           ;; Needs to send ACP new session request
           ((not (map-nested-elt (agent-shell--state) '(:session :id)))
-           (agent-shell--initiate-session
+           (agent-shell-connection--initiate-session
             :shell-buffer shell-buffer
             :on-session-init (lambda ()
                                ;; Session is now initiated.
@@ -3609,6 +3625,7 @@ Flow:
              ;; TODO: Use `map-put!' after 2026-12-07.
              ;; `setf' inserts the key into state made before it existed.
              (setf (map-elt agent-shell--state :init-finished) t)
+             (agent-shell-connection--note-ready)
              (agent-shell--emit-event :event 'init-finished))
            ;; Send ACP prompt request
            (when (and command (not (string-empty-p (string-trim command))))
@@ -5500,6 +5517,10 @@ DIFFS is a list of diff infos as returned by
 (cl-defun agent-shell--make-error-handler (&key state shell-buffer)
   "Create ACP error handler with SHELL-BUFFER STATE."
   (lambda (acp-error raw-message)
+    (when (map-elt state :connection-retrying)
+      (map-put! state :connection-retrying nil)
+      (map-put! state :connection-error (or (map-elt acp-error 'message)
+                                            "Reconnecting failed")))
     (agent-shell-heartbeat-stop
      :heartbeat (map-elt state :heartbeat))
     (with-current-buffer (map-elt state :buffer)
@@ -5537,7 +5558,8 @@ DIFFS is a list of diff infos as returned by
 
 Reports the error as `agent-shell--make-error-handler' does with STATE,
 then marks the shell failed with FAILURE and the agent's reason (see
-`agent-shell--fail-shell'), as it has no session to carry on with.
+`agent-shell--fail-shell'), as it has no session to carry on with.  A
+shell reconnecting to its agent has one, so it only stays disconnected.
 
 For example, with FAILURE \"Couldn't initialize agent\" and the agent
 answering \"Unsupported protocol version\", the shell's failure reads:
@@ -5546,7 +5568,8 @@ answering \"Unsupported protocol version\", the shell's failure reads:
   (lambda (acp-error raw-message)
     (funcall (agent-shell--make-error-handler :state state :shell-buffer shell-buffer)
              acp-error raw-message)
-    (when (buffer-live-p shell-buffer)
+    (when (and (buffer-live-p shell-buffer)
+               (not (map-elt state :connection-error)))
       (with-current-buffer shell-buffer
         (agent-shell--fail-shell
          (if-let* ((reason (map-elt acp-error 'message)))
@@ -6223,6 +6246,8 @@ restarted shell keeps its own."
   (unless (version<= agent-shell--acp-minimum-version acp-package-version)
     (error "Please update acp.el to version %s or newer"
            agent-shell--acp-minimum-version))
+  (unless (fboundp 'acp-subscribe-to-disconnects)
+    (error "Please install acp.el from https://github.com/vleonbonnet/acp.el"))
   (when (boundp 'agent-shell--transcript-file-path-function)
     (user-error "'agent-shell--transcript-file-path-function is retired.
 
@@ -8604,32 +8629,44 @@ Wraps `acp-send-request' so that REQUEST is pushed to
 :active-requests while in-flight and removed on success or failure.
 
 CLIENT, REQUEST, BUFFER, ON-SUCCESS, ON-FAILURE, and SYNC are passed
-through to `acp-send-request'."
+through to `acp-send-request'.  A request that can't be sent, as the
+agent exited, calls ON-FAILURE too."
   ;; Migrate state for sessions created before :active-requests existed.
   ;; Without this, map-put! fails on mid-session package updates.
   (unless (assq :active-requests state)
     (nconc state (list (cons :active-requests nil))))
   (map-put! state :active-requests
             (cons request (map-elt state :active-requests)))
-  (acp-send-request
-   :client client
-   :request request
-   :buffer buffer
-   :on-success (lambda (acp-response)
-                 (map-put! state :active-requests
-                           (seq-remove (lambda (r)
-                                         (equal r request))
-                                       (map-elt state :active-requests)))
-                 (when on-success
-                   (funcall on-success acp-response)))
-   :on-failure (lambda (acp-error raw-message)
-                 (map-put! state :active-requests
-                           (seq-remove (lambda (r)
-                                         (equal r request))
-                                       (map-elt state :active-requests)))
-                 (when on-failure
-                   (funcall on-failure acp-error raw-message)))
-   :sync sync))
+  (let* ((answered nil)
+         (answer (lambda (callback &rest args)
+                   ;; Once only, and not for a client replaced since, whose
+                   ;; last messages would change its successor's state.
+                   (unless (or answered
+                               (not (eq client (map-elt state :client))))
+                     (setq answered t)
+                     (map-put! state :active-requests
+                               (seq-remove (lambda (r)
+                                             (equal r request))
+                                           (map-elt state :active-requests)))
+                     (when callback
+                       (apply callback args))))))
+    (condition-case err
+        (acp-send-request
+         :client client
+         :request request
+         :buffer buffer
+         :on-success (lambda (acp-response)
+                       (funcall answer on-success acp-response))
+         :on-failure (lambda (acp-error raw-message)
+                       (funcall answer on-failure acp-error raw-message))
+         :sync sync)
+      ;; The agent can't be started, or exited.
+      (error
+       (let ((handled (and on-failure (not answered))))
+         (funcall answer on-failure
+                  `((message . ,(error-message-string err))) nil)
+         (unless handled
+           (signal (car err) (cdr err))))))))
 
 (cl-defun agent-shell--initiate-handshake (&key shell-buffer on-initiated)
   "Initiate ACP handshake with SHELL-BUFFER.
@@ -9643,22 +9680,26 @@ STATE's `:pending-restore' `:prompt-turns' holds (newest turn
 first, newest notification within first):
 
   ((user_message_chunk)
-   (agent_message_chunk user_message_chunk))"
-  (let* ((pending (map-elt state :pending-restore))
-         (prompt-turns (map-elt pending :prompt-turns))
-         (in-agent-response (map-elt pending :in-agent-response))
-         (update-type (map-nested-elt acp-notification '(params update sessionUpdate))))
-    (cond
-     ((equal update-type "user_message_chunk")
-      (when in-agent-response
-        (push nil prompt-turns)
-        (setq in-agent-response nil)))
-     ((member update-type '("agent_message_chunk" "agent_thought_chunk"
-                            "tool_call" "tool_call_update" "plan"))
-      (setq in-agent-response t)))
-    (push acp-notification (car prompt-turns))
-    (map-put! pending :prompt-turns prompt-turns)
-    (map-put! pending :in-agent-response in-agent-response)))
+   (agent_message_chunk user_message_chunk))
+
+A shell reconnecting to its agent already shows the conversation, so its
+notifications are dropped."
+  (unless (map-elt state :connection-retrying)
+    (let* ((pending (map-elt state :pending-restore))
+           (prompt-turns (map-elt pending :prompt-turns))
+           (in-agent-response (map-elt pending :in-agent-response))
+           (update-type (map-nested-elt acp-notification '(params update sessionUpdate))))
+      (cond
+       ((equal update-type "user_message_chunk")
+        (when in-agent-response
+          (push nil prompt-turns)
+          (setq in-agent-response nil)))
+       ((member update-type '("agent_message_chunk" "agent_thought_chunk"
+                              "tool_call" "tool_call_update" "plan"))
+        (setq in-agent-response t)))
+      (push acp-notification (car prompt-turns))
+      (map-put! pending :prompt-turns prompt-turns)
+      (map-put! pending :in-agent-response in-agent-response))))
 
 (defun agent-shell--pop-pending-restore (state)
   "Clear STATE's pending-restore and return its prompt turns.
@@ -10386,6 +10427,7 @@ the text:
 
 (cl-defun agent-shell--subscribe-to-client-events (&key state)
   "Subscribe SHELL and STATE to ACP events."
+  (agent-shell-connection--subscribe :state state)
   (acp-subscribe-to-errors
    :client (map-elt state :client)
    :on-error (lambda (acp-error)
@@ -12197,6 +12239,7 @@ Returns an alist with insertion details or nil otherwise:
     (agent-shell--user-error-if-failed shell-buffer)
     (if (with-current-buffer shell-buffer
           (or (map-nested-elt agent-shell--state '(:session :id))
+              (map-elt agent-shell--state :connection-error)
               (eq agent-shell-session-strategy 'new-deferred)
               ;; Inserting text now is also possible if there's
               ;; a prompt available to insert text into.

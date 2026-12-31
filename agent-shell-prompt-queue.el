@@ -103,11 +103,15 @@ submits:
   sorted by size
 
 and leaves :pending-prompts empty.  With merging off, submits
-\"just the filenames\" and leaves (\"sorted by size\") pending."
+\"just the filenames\" and leaves (\"sorted by size\") pending.
+
+Prompts stay queued while the agent is disconnected, as sending one
+starts it again."
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
   (agent-shell--prompt-queue-migrate)
-  (when-let* ((pending (map-elt agent-shell--state :pending-prompts))
+  (when-let* (((not (map-elt agent-shell--state :connection-error)))
+              (pending (map-elt agent-shell--state :pending-prompts))
               (count (if agent-shell-prompt-queue-merge
                          (seq-length pending)
                        1)))
