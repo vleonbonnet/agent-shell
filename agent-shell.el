@@ -4727,13 +4727,13 @@ Clears STATE's `:expanded-activity-group'."
               :expanded t
               :navigation 'never
               :above-last-prompt (not (agent-shell--active-requests-p state)))
-             (agent-shell-jump-to-latest-permission-button-row)
+             (agent-shell--jump-to-new-permission-request)
              (when-let* (((map-elt state :buffer))
                          (viewport-buffer (agent-shell-viewport--buffer
                                            :shell-buffer (map-elt state :buffer)
                                            :existing-only t)))
                (with-current-buffer viewport-buffer
-                 (agent-shell-jump-to-latest-permission-button-row)))
+                 (agent-shell--jump-to-new-permission-request)))
              (let ((data (list (cons :request-id (map-elt acp-request 'id))
                                (cons :tool-call-id tool-call-id)
                                (cons :tool-call (map-nested-elt state (list :tool-calls tool-call-id)))
@@ -12030,6 +12030,14 @@ Returns non-nil if a permission button was found, nil otherwise."
        (agent-shell-next-permission-button)
        (point)))
     t))
+
+(defun agent-shell--jump-to-new-permission-request ()
+  "Jump to the permission request just added, unless answering another one.
+
+With point on a button of an earlier request, moving it would put the
+new request's under a key press meant for the first."
+  (unless (get-text-property (point) 'agent-shell-permission-button)
+    (agent-shell-jump-to-latest-permission-button-row)))
 
 (defun agent-shell--jump-to-latest-pending-prompt ()
   "Jump to the latest pending permission or elicitation form, else the end.

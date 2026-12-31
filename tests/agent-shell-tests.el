@@ -11292,6 +11292,45 @@ Agents may send a tool call's command after requesting permission."
            (should (get-text-property (point) 'agent-shell-permission-button)))))
      :busy t)))
 
+(ert-deftest agent-shell-permission-request-while-answering-another-test ()
+  "A new permission request leaves point on the one being answered.
+The command still jumps to the latest."
+  (save-window-excursion
+    (agent-shell-tests--with-persistent-prompt-shell
+     (lambda ()
+       (switch-to-buffer (current-buffer))
+       (let ((agent-shell--transcript-file nil)
+             (request (lambda (id)
+                        (agent-shell--on-request
+                         :state agent-shell--state
+                         :acp-request `((id . ,id)
+                                        (method . "session/request_permission")
+                                        (params . ((toolCall . ((toolCallId . ,id)
+                                                                (title . ,(concat "Run " id))
+                                                                (status . "pending")
+                                                                (kind . "execute")))
+                                                   (options . [((kind . "allow_once")
+                                                                (name . "Allow")
+                                                                (optionId . "opt-allow"))])))))))
+             (request-at-point (lambda ()
+                                 (and (get-text-property (point) 'agent-shell-permission-button)
+                                      (map-elt (get-text-property (point) 'agent-shell-ui-state)
+                                               :qualified-id)))))
+         (cl-letf (((symbol-function 'agent-shell--start-idle-timer) #'ignore)
+                   ((symbol-function 'agent-shell-viewport--buffer) #'ignore))
+           (map-put! agent-shell--state :active-requests '(((:method . "session/prompt"))))
+           (funcall request "tc-1")
+           (should (string-suffix-p "permission-tc-1" (funcall request-at-point)))
+           (funcall request "tc-2")
+           (should (string-suffix-p "permission-tc-1" (funcall request-at-point)))
+           (agent-shell-jump-to-latest-permission-button-row)
+           (should (string-suffix-p "permission-tc-2" (funcall request-at-point)))
+           ;; Point elsewhere moves to the new request.
+           (goto-char (point-max))
+           (funcall request "tc-3")
+           (should (string-suffix-p "permission-tc-3" (funcall request-at-point))))))
+     :busy t)))
+
 (ert-deftest agent-shell--jump-to-position-redraws-chat-labels-first-test ()
   "Chat labels are redrawn before a jump, as they hide what's just added."
   (save-window-excursion
