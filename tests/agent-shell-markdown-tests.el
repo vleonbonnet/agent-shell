@@ -3680,6 +3680,34 @@ after" nil)))))
         (should (eq (funcall whole-p rendered) whole))
         (should (<= (apply #'max (seq-map #'string-width rendered)) window-width))))))
 
+(ert-deftest agent-shell-markdown-table-fills-its-width ()
+  ;; With the option, a table too wide for its window takes all of the
+  ;; width it may, whatever the rounding, and any other is left alone.
+  (let* ((agent-shell-markdown-table-max-width-fraction 1.0)
+         (row (concat "| 1 | Review the last thirty days of the logs"
+                      " | Nothing more to do here at all |\n"))
+         (widths (lambda (markdown window-width)
+                   (cl-letf (((symbol-function 'agent-shell-markdown--display-width)
+                              (lambda (&optional _window) window-width)))
+                     (seq-uniq (seq-map #'string-width
+                                        (split-string (agent-shell-markdown-convert markdown)
+                                                      "\n" t))))))
+         (table (concat "| # | Item | Next |\n|---|---|---|\n" row))
+         (window-widths (number-sequence 30 70)))
+    (let ((agent-shell-markdown-table-fill-width t))
+      (dolist (window-width window-widths)
+        (should (equal (funcall widths table window-width) (list window-width))))
+      (should (equal (funcall widths "| A |\n|---|\n| 1 |\n" 40) '(5)))
+      ;; Not even one column each fits.
+      (should (equal (funcall widths table 8) '(13)))
+      ;; Only the columns narrowed are widened.
+      (should (equal (agent-shell-markdown--table-allocate-widths '(2 40 60) '(2 5 5) 50)
+                     '(2 16 22))))
+    (should-not (seq-every-p (lambda (window-width)
+                               (equal (funcall widths table window-width)
+                                      (list window-width)))
+                             window-widths))))
+
 (ert-deftest agent-shell-markdown-table-longest-word-breaks-at-cjk-chars ()
   ;; Words are unbreakable; line-breakable (category `|') characters
   ;; contribute their own char-width.  Emoji sequences are not

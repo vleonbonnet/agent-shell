@@ -323,6 +323,18 @@ For example, 16 keeps a column of cells like \"in progress\" whole."
                  natnum)
   :group 'agent-shell-markdown)
 
+(defcustom agent-shell-markdown-table-fill-width nil
+  "When non-nil, a table narrowed to its window takes its whole width.
+
+Narrowing rounds each column down, which leaves such a table a few
+columns short, by a number that changes from one table to the next.
+When non-nil, the columns narrowed get those back, one each in turn.
+
+The width to fill is `agent-shell-markdown-table-max-width-fraction' of
+the window's."
+  :type 'boolean
+  :group 'agent-shell-markdown)
+
 (defvar agent-shell-markdown-table-zebra-stripe t
   "When non-nil, alternate row backgrounds in tables for readability.")
 
@@ -3972,7 +3984,8 @@ cell wrapper hard-breaks those long words across lines, so the table
 still fits rather than overflowing and line-wrapping as a whole.
 
 Columns `agent-shell-markdown-table-short-column' covers keep their
-natural width when the table can fit TARGET with them whole."
+natural width when the table can fit TARGET with them whole, and
+`agent-shell-markdown-table-fill-width' brings the total to TARGET."
   (let* ((total (agent-shell-markdown--table-total-width natural-widths))
          (excess (- total target))
          (min-widths (agent-shell-markdown--table-keep-short-columns
@@ -3989,10 +4002,36 @@ natural width when the table can fit TARGET with them whole."
              (total-shrinkable (seq-reduce #'+ shrinkable 0)))
         (if (<= total-shrinkable 0)
             floors
-          (let ((ratio (min 1.0 (/ (float excess) total-shrinkable))))
-            (seq-mapn (lambda (w m s)
-                        (max m (floor (- w (* s ratio)))))
-                      natural-widths floors shrinkable)))))))
+          (let* ((ratio (min 1.0 (/ (float excess) total-shrinkable)))
+                 (widths (seq-mapn (lambda (w m s)
+                                     (max m (floor (- w (* s ratio)))))
+                                   natural-widths floors shrinkable)))
+            (if agent-shell-markdown-table-fill-width
+                (agent-shell-markdown--table-fill-widths
+                 :widths widths :natural-widths natural-widths :target target)
+              widths)))))))
+
+(cl-defun agent-shell-markdown--table-fill-widths (&key widths natural-widths target)
+  "Return WIDTHS widened until their table takes TARGET columns.
+
+The columns below their NATURAL-WIDTHS get one column each in turn, the
+first ones first.
+
+For example, WIDTHS (2 13 20) of NATURAL-WIDTHS (2 40 60) in a table
+that may take TARGET 48 columns, 3 more than now, yield (2 15 21)."
+  (let ((widths (copy-sequence widths))
+        (remaining (- target (agent-shell-markdown--table-total-width widths)))
+        (widened t))
+    (while (and widened (> remaining 0))
+      (setq widened nil)
+      (seq-do-indexed (lambda (natural index)
+                        (when (and (> remaining 0)
+                                   (< (nth index widths) natural))
+                          (setf (nth index widths) (1+ (nth index widths)))
+                          (setq remaining (1- remaining)
+                                widened t)))
+                      natural-widths))
+    widths))
 
 (defun agent-shell-markdown--table-pixel-path-p (text)
   "Return non-nil if TEXT must be measured in pixels in a table.
