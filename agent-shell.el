@@ -10194,6 +10194,9 @@ For example, with a function returning (session-id . \"abc\"):
      :body "\n\nLooking for existing sessions..."
      :append t))
   (agent-shell--emit-event :event 'session-list)
+  (when (eq (map-nested-elt (agent-shell--state) '(:agent-config :identifier)) 'claude-code)
+    (agent-shell-anthropic--link-network-project
+     :directory (agent-shell--resolve-path (agent-shell-cwd))))
   (agent-shell--list-sessions
    :state (agent-shell--state)
    :cwd (agent-shell--resolve-path (agent-shell-cwd))

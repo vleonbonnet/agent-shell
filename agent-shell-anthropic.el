@@ -161,6 +161,66 @@ Example usage to set a custom Anthropic API base URL:
                                (function :tag "Value function"))))
   :group 'agent-shell)
 
+(defcustom agent-shell-anthropic-link-network-projects nil
+  "Non-nil to find past sessions of projects on Windows network drives.
+
+Claude Code files a project's sessions under the name of its directory,
+such as z:/src, but lists those of the directory's network path, such as
+//server/share/src, and so finds none.  When non-nil, the second name is
+created as a junction to the first before sessions are listed.  Nothing
+is done on other systems."
+  :type 'boolean
+  :group 'agent-shell)
+
+(cl-defun agent-shell-anthropic--link-network-project (&key directory)
+  "Let Claude list the sessions of DIRECTORY, a project on a network drive.
+
+See `agent-shell-anthropic-link-network-projects'.  Does nothing for a
+project without sessions, or already linked."
+  (with-demoted-errors "Couldn't link the project's past sessions: %S"
+    (when-let* ((agent-shell-anthropic-link-network-projects)
+                ((eq system-type 'windows-nt))
+                ((string-match "\\`\\([A-Za-z]:\\)/" directory))
+                (drive (match-string 1 directory))
+                (projects (expand-file-name "projects" (or (getenv "CLAUDE_CONFIG_DIR")
+                                                           "~/.claude")))
+                (sessions (expand-file-name
+                           (agent-shell-anthropic--project-name directory) projects))
+                ((file-directory-p sessions))
+                (network-directory
+                 (agent-shell-anthropic--network-directory
+                  :directory directory
+                  :net-use (with-temp-buffer
+                             (call-process "net" nil t nil "use" (upcase drive))
+                             (buffer-string))))
+                (link (expand-file-name
+                       (agent-shell-anthropic--project-name network-directory) projects))
+                ((not (file-exists-p link))))
+      (unless (zerop (call-process "cmd" nil nil nil "/c" "mklink" "/J"
+                                   (string-replace "/" "\\" link)
+                                   (string-replace "/" "\\" sessions)))
+        (error "Command mklink failed for %s" link)))))
+
+(cl-defun agent-shell-anthropic--network-directory (&key directory net-use)
+  "Return the network path of DIRECTORY, given what `net use' says of its drive.
+
+NET-USE names the drive's share in a line, whose label is translated:
+
+  Remote name       \\\\server\\share
+
+for which \"z:/src\" returns \"//server/share/src\".  Return nil for a
+local drive."
+  (when (string-match "\\(\\\\\\\\[^\r\n]*[^ \t\r\n]\\)[ \t\r]*$" net-use)
+    (concat (string-replace "\\" "/" (match-string 1 net-use))
+            (substring directory 2))))
+
+(defun agent-shell-anthropic--project-name (directory)
+  "Return the name Claude Code files DIRECTORY's sessions under.
+
+  \"z:/my src/\"         => \"z--my-src\"
+  \"//server/share/src\" => \"--server-share-src\""
+  (replace-regexp-in-string "[^a-zA-Z0-9]" "-" (directory-file-name directory)))
+
 (defun agent-shell-anthropic--notification-handler (args)
   "Return non-nil when the notification in ARGS needs no handling.
 

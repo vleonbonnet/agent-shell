@@ -201,5 +201,53 @@
         (when (buffer-live-p test-buffer)
           (kill-buffer test-buffer))))))
 
+(ert-deftest agent-shell-anthropic-network-directory-test ()
+  "A drive's share is read from `net use' in any language."
+  (dolist (case '(("z:/src" "Local name        Z:\r\nRemote name       \\\\server\\share\r\nStatus  OK\r\n"
+                   "//server/share/src")
+                  ("z:/src" "Nom local         Z:\nNom distant       \\\\server\\my share\\sub  \n"
+                   "//server/my share/sub/src")
+                  ("z:/" "Remote name       \\\\server\\share\n" "//server/share/")
+                  ("c:/src" "The network connection could not be found.\r\n" nil)))
+    (should (equal (agent-shell-anthropic--network-directory
+                    :directory (nth 0 case) :net-use (nth 1 case))
+                   (nth 2 case)))))
+
+(ert-deftest agent-shell-anthropic-link-network-project-test ()
+  "A network project's sessions are linked once, only when asked for."
+  (let* ((home (file-name-as-directory (file-truename (make-temp-file "agent-shell-claude" t))))
+         (process-environment (cons (concat "CLAUDE_CONFIG_DIR=" (directory-file-name home))
+                                    process-environment))
+         (sessions (expand-file-name "projects/z--src" home))
+         (link (expand-file-name "projects/--server-share-src" home))
+         (commands nil)
+         (run (lambda (enabled)
+                (setq commands nil)
+                (let ((agent-shell-anthropic-link-network-projects enabled))
+                  (cl-letf (((symbol-function 'call-process)
+                             (lambda (program &optional _infile _destination _display &rest args)
+                               (push (cons program args) commands)
+                               (if (equal program "net")
+                                   (insert "Remote name       \\\\server\\share\r\n")
+                                 (make-directory link))
+                               0)))
+                    (let ((system-type 'windows-nt))
+                      (agent-shell-anthropic--link-network-project :directory "z:/src"))))
+                (reverse commands))))
+    (unwind-protect
+        (progn
+          ;; No session yet.
+          (should-not (funcall run t))
+          (make-directory sessions t)
+          (should-not (funcall run nil))
+          (should (equal (funcall run t)
+                         `(("net" "use" "Z:")
+                           ("cmd" "/c" "mklink" "/J"
+                            ,(string-replace "/" "\\" link)
+                            ,(string-replace "/" "\\" sessions)))))
+          ;; Linked already.
+          (should (equal (funcall run t) '(("net" "use" "Z:")))))
+      (delete-directory home t))))
+
 (provide 'agent-shell-anthropic-tests)
 ;;; agent-shell-anthropic-tests.el ends here
