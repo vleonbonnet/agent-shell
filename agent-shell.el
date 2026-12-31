@@ -1815,6 +1815,20 @@ With \\[universal-argument] \\[universal-argument] prefix ARG, prompt to pick an
    (t
     (agent-shell--dwim))))
 
+(defun agent-shell--restore-shell-maker-state ()
+  "Restore what shell-maker keeps in the current shell, if it was lost.
+
+Unloading shell-maker, to load a new version of it, clears its variables
+in every buffer.  A shell can't take a prompt without them, and asking
+whether it's busy signals an error.  Its busy flag is only right while a
+request is in flight: left over, it would queue every prompt behind a
+turn that never ends."
+  (when (and (derived-mode-p 'agent-shell-mode)
+             (not shell-maker--config)
+             agent-shell--shell-maker-config)
+    (setq-local shell-maker--config (copy-sequence agent-shell--shell-maker-config))
+    (setq-local shell-maker--busy (and (agent-shell--active-requests-p agent-shell--state) t))))
+
 (defun agent-shell-submit (&optional arg)
   "Submit the current input to the agent, or queue it while the agent is busy.
 
@@ -1848,6 +1862,7 @@ per-start aliasing is disabled (see the `:alias-commands nil' call in
   (unless (derived-mode-p 'agent-shell-mode)
     (user-error "Not in an agent shell"))
   (agent-shell--user-error-if-failed)
+  (agent-shell--restore-shell-maker-state)
   (unless (or (map-nested-elt agent-shell--state '(:session :id))
               (eq agent-shell-session-strategy 'new-deferred))
     (user-error "Starting agent, please wait"))
@@ -7066,6 +7081,7 @@ the character instead."
   (interactive "P")
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
+  (agent-shell--restore-shell-maker-state)
   (cond
    ((and (agent-shell--editing-list-at-prompt-p)
          (agent-shell--with-live-input-narrowed
@@ -7146,6 +7162,7 @@ pressed, insert the character instead."
   (interactive "P")
   (unless (derived-mode-p 'agent-shell-mode)
     (error "Not in a shell"))
+  (agent-shell--restore-shell-maker-state)
   (cond
    ((and (agent-shell--editing-list-at-prompt-p)
          (not (string-empty-p
@@ -12196,6 +12213,7 @@ Returns an alist with insertion details or nil otherwise:
                (insert-end nil)
                (landing nil))
           (with-current-buffer shell-buffer
+            (agent-shell--restore-shell-maker-state)
             (when (and (shell-maker-busy)
                        (or submit (not (agent-shell--prompt-input-start))))
               (user-error "Busy, try later"))
