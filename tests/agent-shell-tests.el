@@ -4270,9 +4270,9 @@ driven by a single helper on both paths."
                         (list (cons :session (list (cons :id "def")))))
             (setq-local agent-shell--transcript-file fork)
             (cl-letf (((symbol-function 'agent-shell-cwd) (lambda () dir)))
-              (agent-shell--fork-transcript "missing")
+              (agent-shell--fork-transcript :session-id "missing")
               (should-not (file-exists-p fork))
-              (agent-shell--fork-transcript "abc"))
+              (agent-shell--fork-transcript :session-id "abc"))
             (with-temp-buffer
               (insert-file-contents fork)
               (let ((text (buffer-string)))
@@ -4283,7 +4283,16 @@ driven by a single helper on both paths."
                          "---\n\n# Agent Shell Transcript\n\n## User\n\nhello\n"
                          text))))
             ;; The history load then finds the copy.
-            (should (equal (agent-shell--find-session-transcript "def" dir) fork))))
+            (should (equal (agent-shell--find-session-transcript "def" dir) fork))
+            ;; A fork at a cursor leaves the conversation out.
+            (delete-file fork)
+            (cl-letf (((symbol-function 'agent-shell-cwd) (lambda () dir)))
+              (agent-shell--fork-transcript :session-id "abc" :cursor-id "after:e1"))
+            (with-temp-buffer
+              (insert-file-contents fork)
+              (should (string-match-p "\nforked_from: \"abc\"\n" (buffer-string)))
+              (should (string-suffix-p "---\n\n# Agent Shell Transcript\n\n"
+                                       (buffer-string))))))
       (delete-directory dir t))))
 
 (ert-deftest agent-shell--append-transcript-recreates-deleted-dir-test ()
@@ -5667,7 +5676,8 @@ A failed load stays on the fork."
                   ((symbol-function 'agent-shell--set-session-from-response) #'ignore)
                   ((symbol-function 'agent-shell--render-pending-restore) #'ignore)
                   ((symbol-function 'agent-shell--fork-transcript)
-                   (lambda (session-id) (setq forked-transcript session-id)))
+                   (lambda (&rest args)
+                     (setq forked-transcript (plist-get args :session-id))))
                   ((symbol-function 'agent-shell-cwd) (lambda () "/tmp"))
                   ((symbol-function 'agent-shell--mcp-servers) (lambda () []))
                   ((symbol-function 'agent-shell--finalize-session-init)
@@ -7668,6 +7678,19 @@ The `session/request_permission' title is often the URL itself."
             :tool-call
             '((:title . "Bash")
               (:raw-input . ((command . "ls -la")))
+              (:kind . "execute"))))))
+
+(ert-deftest agent-shell--permission-title-execute-command-line-fenced-test ()
+  "Test `agent-shell--permission-title' fences Antigravity's `CommandLine'.
+Unfenced, the \"# \" comment would render as a markdown header."
+  (should (equal
+           "```console\n# List files\nls *.el\n```"
+           (agent-shell--permission-title
+            :tool-call
+            '((:title . "# List files\nls *.el")
+              (:raw-input . ((CommandLine . "# List files\nls *.el")
+                             (WaitMsBeforeAsync . 5000)
+                             (toolSummary . "List files")))
               (:kind . "execute"))))))
 
 (ert-deftest agent-shell--permission-title-content-folded-test ()
