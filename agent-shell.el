@@ -6405,6 +6405,7 @@ variable (see makunbound)"))
        :shell-buffer shell-buffer
        :event 'status-changed
        :on-event #'agent-shell--refresh-buffer-name)
+      (agent-shell-ui-track-blocks)
       ;; Kick off ACP session bootstrapping.  `new-deferred' (deprecated)
       ;; defers this until the first prompt is sent.
       (unless (eq agent-shell-session-strategy 'new-deferred)

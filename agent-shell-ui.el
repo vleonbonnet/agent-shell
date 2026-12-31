@@ -205,7 +205,8 @@ O(accumulated-body).  Label-only updates leave the body untouched."
                  ;; it still describes the buffer.
                  (cached (unless create-new
                            (agent-shell-ui--cached-block qualified-id)))
-                 (match (unless (or cached create-new)
+                 (match (unless (or cached create-new
+                                    (agent-shell-ui--block-absent-p qualified-id))
                           (save-mark-and-excursion
                             (goto-char (point-max))
                             (text-property-search-backward
@@ -668,13 +669,14 @@ When NO-UNDO is non-nil, disable undo recording for this operation."
     (let* ((inhibit-read-only t)
            (buffer-undo-list (if no-undo t buffer-undo-list))
            (qualified-id (format "%s-%s" namespace-id block-id))
-           (match (save-mark-and-excursion
-                    (goto-char (point-max))
-                    (text-property-search-backward
-                     'agent-shell-ui-state nil
-                     (lambda (_ state)
-                       (equal (map-elt state :qualified-id) qualified-id))
-                     t))))
+           (match (unless (agent-shell-ui--block-absent-p qualified-id)
+                    (save-mark-and-excursion
+                      (goto-char (point-max))
+                      (text-property-search-backward
+                       'agent-shell-ui-state nil
+                       (lambda (_ state)
+                         (equal (map-elt state :qualified-id) qualified-id))
+                       t)))))
       (when match
         (let ((block-start (prop-match-beginning match))
               (block-end (prop-match-end match)))
@@ -723,6 +725,47 @@ is nothing to keep in step between them.
 Only the last few blocks are kept.  Streaming revisits a handful at a
 time, and every live marker costs a little on each insertion, so this
 must not grow with the session.")
+
+(defvar-local agent-shell-ui--known-blocks nil
+  "Qualified ids of the blocks this buffer may hold, as hash table keys.
+
+Nil when they're not tracked (see `agent-shell-ui-track-blocks'), so any
+block may be there.")
+
+(defun agent-shell-ui-track-blocks ()
+  "Track which blocks the current buffer holds, starting with those in it.
+
+A block not inserted yet is looked for too, before it is inserted, and
+that search walks back over everything in the buffer.  Replaying a long
+session inserts thousands in a row, each search costing more than the
+last.  Tracking answers for those blocks without searching.
+
+Only for buffers whose blocks are all inserted by this file, as a
+shell's are.  A viewport is filled with text copied from its shell, so
+it holds blocks it never inserted."
+  (let ((blocks (make-hash-table :test #'equal))
+        (position (point-min)))
+    (while (setq position (text-property-not-all position (point-max)
+                                                 'agent-shell-ui-state nil))
+      (when-let* ((qualified-id (map-elt (get-text-property position 'agent-shell-ui-state)
+                                         :qualified-id)))
+        (puthash qualified-id t blocks))
+      (setq position (next-single-property-change position 'agent-shell-ui-state
+                                                  nil (point-max))))
+    (setq agent-shell-ui--known-blocks blocks)))
+
+(defun agent-shell-ui--note-block (qualified-id)
+  "Note that the current buffer holds QUALIFIED-ID's block, if tracking."
+  (when agent-shell-ui--known-blocks
+    (puthash qualified-id t agent-shell-ui--known-blocks)))
+
+(defun agent-shell-ui--block-absent-p (qualified-id)
+  "Return non-nil when the current buffer never held QUALIFIED-ID's block.
+
+Nil when it may, including whenever blocks aren't tracked.  A deleted
+block still may: searching for it only costs time."
+  (and agent-shell-ui--known-blocks
+       (not (gethash qualified-id agent-shell-ui--known-blocks))))
 
 (defun agent-shell-ui--block-id-at (position qualified-id)
   "Return non-nil when POSITION holds a char of QUALIFIED-ID's block."
@@ -861,7 +904,8 @@ so it costs whatever sits above the group, and a collapsed group looks
 its header up several times per child update: without the cache a
 turn's cost grew with everything already in the buffer (issue #757)."
   (or (agent-shell-ui--cached-group-header group-qualified-id)
-      (when-let* ((match (save-mark-and-excursion
+      (when-let* (((not (agent-shell-ui--block-absent-p group-qualified-id)))
+                  (match (save-mark-and-excursion
                            (goto-char (point-min))
                            (text-property-search-forward
                             'agent-shell-ui-state nil
@@ -1112,6 +1156,7 @@ indents a child's header line under its group header."
          (body-start)
          (body-end)
          (collapsable))
+    (agent-shell-ui--note-block qualified-id)
 
     ;; Insert collapse indicator.  A body (or a group header, whose children
     ;; are its collapsible content) gets a fold triangle; a plain labels-only
@@ -1252,7 +1297,8 @@ When NO-UNDO is non-nil, disable undo recording."
            (props `(agent-shell-ui-state ((:qualified-id . ,qualified-id))
                                          read-only t
                                          front-sticky (read-only)))
-           (match (unless create-new
+           (match (unless (or create-new
+                              (agent-shell-ui--block-absent-p qualified-id))
                     (save-mark-and-excursion
                       (goto-char (point-max))
                       (text-property-search-backward
@@ -1261,6 +1307,7 @@ When NO-UNDO is non-nil, disable undo recording."
                          (equal (map-elt state :qualified-id) qualified-id))
                        t)))))
       (when text
+        (agent-shell-ui--note-block qualified-id)
         (cond
          ;; Append to existing entry.
          ((and match (not create-new) append)
