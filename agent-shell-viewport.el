@@ -48,6 +48,7 @@
   (require 'cl-lib))
 
 (declare-function agent-shell--block-quote "agent-shell")
+(declare-function agent-shell-annotation--clear-from-context-text "agent-shell-annotation")
 (declare-function agent-shell--current-shell "agent-shell")
 (declare-function agent-shell--display-buffer "agent-shell")
 (declare-function agent-shell--get-region "agent-shell")
@@ -167,8 +168,6 @@ Returns an alist with insertion details or nil otherwise:
   ((:buffer . BUFFER)
    (:start . START)
    (:end . END))"
-  (when submit
-    (error "Not yet supported"))
   (when no-focus
     (error "Not yet supported"))
   (when (and append override)
@@ -242,6 +241,7 @@ Returns an alist with insertion details or nil otherwise:
               (setq insert-start (map-elt appended :start)
                     insert-end (map-elt appended :end)
                     location (map-elt appended :landing)))))))
+      (agent-shell-annotation--clear-from-context-text text)
       (agent-shell--display-buffer viewport-buffer)
       ;; A window already showing the buffer keeps its own point, which
       ;; the content wipe above moved to the start.
@@ -252,6 +252,8 @@ Returns an alist with insertion details or nil otherwise:
       ;; when the viewport is displayed in another frame.
       (unless (eq frame (selected-frame))
         (agent-shell-viewport--update-header))
+      (when submit
+        (agent-shell-viewport-compose-send-and-wait-for-response))
       `((:buffer . ,viewport-buffer)
         (:start . ,insert-start)
         (:end . ,insert-end)))))
@@ -869,6 +871,22 @@ With EXISTING-ONLY, only return existing buffers without creating."
             (with-current-buffer (get-buffer-create viewport-buffer-name)
               (agent-shell-viewport-edit-mode)
               (current-buffer))))))))
+
+(cl-defun agent-shell-viewport--draft (&key shell-buffer)
+  "Return the unsent text in SHELL-BUFFER's viewport, or nil if none.
+
+Includes a draft set aside to look at earlier interactions.
+
+For example, \"fix the tests\" when typed but not sent."
+  (when-let* ((viewport-buffer (agent-shell-viewport--buffer
+                                :shell-buffer shell-buffer :existing-only t))
+              (draft (with-current-buffer viewport-buffer
+                       (string-trim
+                        (if (derived-mode-p 'agent-shell-viewport-edit-mode)
+                            (buffer-string)
+                          (map-elt agent-shell-viewport--compose-snapshot :content "")))))
+              ((not (string-empty-p draft))))
+    draft))
 
 (defun agent-shell-viewport--follow-shell-rename (old-shell-name new-shell-name)
   "Rename the viewport paired with OLD-SHELL-NAME to pair with NEW-SHELL-NAME.
